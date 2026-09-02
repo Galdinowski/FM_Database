@@ -1,19 +1,29 @@
 namespace FmMarketUpdater.Core.Domain;
 
+public static class FootballSources
+{
+    public const string ApiFootball = "api-football";
+    public const string Sportmonks = "sportmonks";
+    public const string ISports = "isports";
+    public const string Transfermarkt = "transfermarkt";
+}
+
 public sealed record NamedFmEntity(string Name, FmId Id, string? GenderTag);
 
 public sealed record ExternalPlayer(
-    int ApiFootballId,
+    string Source,
+    string ExternalId,
     string Name,
     DateOnly? BirthDate,
     string? Nationality,
-    int? TeamId,
+    string? TeamId,
     string? TeamName);
 
-public sealed record ExternalClub(int ApiFootballId, string Name);
+public sealed record ExternalClub(string Source, string ExternalId, string Name);
 
 public sealed record ExternalTransfer(
-    int PlayerApiId,
+    string Source,
+    string PlayerExternalId,
     string PlayerName,
     DateOnly? Date,
     string? Type,
@@ -21,7 +31,8 @@ public sealed record ExternalTransfer(
     ExternalClub? To);
 
 public sealed record PlayerIdentity(
-    int ApiFootballPlayerId,
+    string Source,
+    string ExternalPlayerId,
     long FmPlayerShortId,
     string? DisplayName);
 
@@ -41,9 +52,18 @@ public enum MatchStatus
 public sealed record MatchFactor(string Name, int Points, string Detail);
 
 public sealed record PlayerMatchResult(
-    int ApiFootballPlayerId,
-    string ApiPlayerName,
+    string Source,
+    string ExternalPlayerId,
+    string PlayerName,
     long? FmPlayerShortId,
     int Score,
     MatchStatus Status,
     IReadOnlyList<MatchFactor> Factors);
+
+public sealed record FootballProviderInfo(
+    string Source,
+    string DisplayName,
+    bool OfficialApi,
+    bool Configured,
+    string FreeTierNote,
+    IReadOnlyList<string> Endpoints);

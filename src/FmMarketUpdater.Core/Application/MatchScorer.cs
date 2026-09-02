@@ -16,10 +16,11 @@ public sealed class MatchScorer
     {
         var factors = new List<MatchFactor>
         {
-            new("external_id", ExternalIdWeight, $"API-Football {apiPlayer.ApiFootballId} → FM {identity.FmPlayerShortId}")
+            new("external_id", ExternalIdWeight, $"{apiPlayer.Source} {apiPlayer.ExternalId} → FM {identity.FmPlayerShortId}")
         };
         return new PlayerMatchResult(
-            apiPlayer.ApiFootballId,
+            apiPlayer.Source,
+            apiPlayer.ExternalId,
             apiPlayer.Name,
             identity.FmPlayerShortId,
             ExternalIdWeight,
@@ -27,7 +28,7 @@ public sealed class MatchScorer
             factors);
     }
 
-    public PlayerMatchResult ScoreNames(string apiName, string? fmName, long? fmId, bool sameClub, bool sameNationality)
+    public PlayerMatchResult ScoreNames(string source, string apiName, string? fmName, long? fmId, bool sameClub, bool sameNationality)
     {
         var factors = new List<MatchFactor>();
         var score = 0;
@@ -61,7 +62,7 @@ public sealed class MatchScorer
             ? MatchStatus.ReviewRequired
             : MatchStatus.NoMatch;
 
-        return new PlayerMatchResult(0, apiName, fmId, score, status, factors);
+        return new PlayerMatchResult(source, "", apiName, fmId, score, status, factors);
     }
 
     private static bool SharesSurname(string left, string right)

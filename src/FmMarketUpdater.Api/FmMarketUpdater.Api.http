@@ -5,7 +5,17 @@ Accept: application/json
 
 ###
 
+GET {{FmMarketUpdater.Api_HostAddress}}/providers
+Accept: application/json
+
+###
+
 GET {{FmMarketUpdater.Api_HostAddress}}/clubs?q=Manchester%20City
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/teams?source=api-football&q=Celtic
 Accept: application/json
 
 ###
@@ -14,7 +24,8 @@ POST {{FmMarketUpdater.Api_HostAddress}}/identities
 Content-Type: application/json
 
 {
-  "apiFootballPlayerId": 0,
+  "source": "api-football",
+  "externalPlayerId": "0",
   "fmPlayerShortId": 48043873,
   "displayName": "Kolomuani"
 }
@@ -40,5 +51,16 @@ POST {{FmMarketUpdater.Api_HostAddress}}/export/from-transfers
 Content-Type: application/json
 
 {
+  "source": "api-football",
   "teamId": 50
+}
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/export/from-transfers
+Content-Type: application/json
+
+{
+  "source": "sportmonks",
+  "teamId": "53"
 }

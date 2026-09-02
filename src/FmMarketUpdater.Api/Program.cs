@@ -1,8 +1,8 @@
+using System.Text.Json;
 using FmMarketUpdater.Core;
 using FmMarketUpdater.Core.Application;
 using FmMarketUpdater.Core.Domain;
 using FmMarketUpdater.Core.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -22,7 +22,7 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
+    PlayerIdentitySchema.Ensure(db);
 }
 
 app.UseSwagger();
@@ -41,11 +41,19 @@ app.Use(async (context, next) =>
     }
 });
 
-app.MapGet("/health", (IClubCatalog clubs, INationCatalog nations) => Results.Ok(new
+app.MapGet("/health", (IClubCatalog clubs, INationCatalog nations, IFootballDataRouter router) => Results.Ok(new
 {
     status = "ok",
     clubs = clubs.All.Count,
-    nations = nations.All.Count
+    nations = nations.All.Count,
+    defaultSource = SafeDefault(router),
+    providers = router.Describe()
+}));
+
+app.MapGet("/providers", (IFootballDataRouter router) => Results.Ok(new
+{
+    defaultSource = SafeDefault(router),
+    providers = router.Describe()
 }));
 
 app.MapGet("/clubs", (string? q, IClubCatalog clubs) =>
@@ -77,29 +85,45 @@ app.MapGet("/nations", (string? q, INationCatalog nations) =>
     return Results.Ok(source.Take(80).Select(n => new { n.Name, n.Id.ShortId, n.Id.LongId }));
 });
 
-app.MapGet("/players", async (int? teamId, int? season, string? search, IFootballDataProvider provider, CancellationToken ct) =>
+app.MapGet("/teams", async (string? source, string? q, IFootballDataRouter router, CancellationToken ct) =>
 {
-    if (!string.IsNullOrWhiteSpace(search))
-        return Results.Ok(await provider.SearchPlayersAsync(search, ct));
-    if (teamId is null)
-        return Results.BadRequest("Provide teamId or search.");
-    return Results.Ok(await provider.GetPlayersByTeamAsync(teamId.Value, season ?? DateTime.UtcNow.Year, ct));
+    if (string.IsNullOrWhiteSpace(q))
+        return Results.BadRequest("Provide q.");
+    var provider = router.Resolve(source);
+    return Results.Ok(await provider.SearchTeamsAsync(q, ct));
 });
 
-app.MapGet("/transfers", async (int? teamId, int? playerId, IFootballDataProvider provider, CancellationToken ct) =>
+app.MapGet("/players", async (string? source, string? teamId, int? season, string? search, IFootballDataRouter router, CancellationToken ct) =>
 {
-    if (playerId is int pid)
-        return Results.Ok(await provider.GetTransfersByPlayerAsync(pid, ct));
-    if (teamId is int tid)
-        return Results.Ok(await provider.GetTransfersByTeamAsync(tid, ct));
+    var provider = router.Resolve(source);
+    if (!string.IsNullOrWhiteSpace(search))
+        return Results.Ok(await provider.SearchPlayersAsync(search, ct));
+    if (string.IsNullOrWhiteSpace(teamId))
+        return Results.BadRequest("Provide teamId or search.");
+    return Results.Ok(await provider.GetPlayersByTeamAsync(teamId, season, ct));
+});
+
+app.MapGet("/transfers", async (string? source, string? teamId, string? playerId, IFootballDataRouter router, CancellationToken ct) =>
+{
+    var provider = router.Resolve(source);
+    if (!string.IsNullOrWhiteSpace(playerId))
+        return Results.Ok(await provider.GetTransfersByPlayerAsync(playerId, ct));
+    if (!string.IsNullOrWhiteSpace(teamId))
+        return Results.Ok(await provider.GetTransfersByTeamAsync(teamId, ct));
     return Results.BadRequest("Provide teamId or playerId.");
 });
 
 app.MapGet("/identities", async (IPlayerIdentityStore store, CancellationToken ct) =>
     Results.Ok(await store.GetAllAsync(ct)));
 
-app.MapPost("/identities", async (PlayerIdentity identity, IPlayerIdentityStore store, CancellationToken ct) =>
+app.MapPost("/identities", async (UpsertIdentityRequest request, IPlayerIdentityStore store, CancellationToken ct) =>
 {
+    var identity = PlayerIdentityBinder.Bind(
+        request.Source,
+        request.ExternalPlayerId,
+        request.ApiFootballPlayerId,
+        request.FmPlayerShortId,
+        request.DisplayName);
     await store.UpsertAsync(identity, ct);
     return Results.Ok(identity);
 });
@@ -116,23 +140,27 @@ app.MapPost("/export/xml", (ExportXmlRequest request, IEditorXmlExporter exporte
 
 app.MapPost("/export/from-transfers", async (ExportFromTransfersRequest request, ITransferExportService exporter, CancellationToken ct) =>
 {
+    var playerId = ReadId(request.PlayerId);
+    var teamId = ReadId(request.TeamId);
     TransferExportResult result;
-    if (request.PlayerId is int playerId)
-        result = await exporter.BuildFromPlayerTransfersAsync(playerId, ct);
-    else if (request.TeamId is int teamId)
-        result = await exporter.BuildFromTeamTransfersAsync(teamId, ct);
+    if (!string.IsNullOrWhiteSpace(playerId))
+        result = await exporter.BuildFromPlayerTransfersAsync(request.Source, playerId, ct);
+    else if (!string.IsNullOrWhiteSpace(teamId))
+        result = await exporter.BuildFromTeamTransfersAsync(request.Source, teamId, ct);
     else
         return Results.BadRequest("Provide teamId or playerId.");
 
     return Results.Ok(new
     {
+        source = result.Items.FirstOrDefault()?.Transfer.Source ?? request.Source,
         xml = result.Xml,
         exported = result.Items.Count(x => x.Change is not null),
         skipped = result.Items.Count(x => x.Change is null),
         items = result.Items.Select(x => new
         {
+            source = x.Transfer.Source,
             player = x.Transfer.PlayerName,
-            playerApiId = x.Transfer.PlayerApiId,
+            playerApiId = x.Transfer.PlayerExternalId,
             date = x.Transfer.Date,
             type = x.Transfer.Type,
             fromApi = x.Transfer.From?.Name,
@@ -152,6 +180,18 @@ app.MapPost("/export/from-transfers", async (ExportFromTransfersRequest request,
 
 app.Run();
 
+static string? SafeDefault(IFootballDataRouter router)
+{
+    try
+    {
+        return router.DefaultSource;
+    }
+    catch (InvalidOperationException)
+    {
+        return null;
+    }
+}
+
 static object MapClub(NamedFmEntity club) => new
 {
     club.Name,
@@ -160,8 +200,27 @@ static object MapClub(NamedFmEntity club) => new
     club.Id.LongId
 };
 
+static string? ReadId(JsonElement el) => el.ValueKind switch
+{
+    JsonValueKind.String => string.IsNullOrWhiteSpace(el.GetString()) ? null : el.GetString(),
+    JsonValueKind.Number => el.GetRawText(),
+    _ => null
+};
+
 public sealed record ExportXmlChange(long FmPlayerId, long FromClubId, long ToClubId);
 
 public sealed record ExportXmlRequest(List<ExportXmlChange> Changes);
 
-public sealed record ExportFromTransfersRequest(int? TeamId, int? PlayerId);
+public sealed class ExportFromTransfersRequest
+{
+    public string? Source { get; init; }
+    public JsonElement TeamId { get; init; }
+    public JsonElement PlayerId { get; init; }
+}
+
+public sealed record UpsertIdentityRequest(
+    string? Source,
+    string? ExternalPlayerId,
+    int? ApiFootballPlayerId,
+    long FmPlayerShortId,
+    string? DisplayName);

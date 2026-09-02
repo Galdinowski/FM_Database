@@ -7,6 +7,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/health": "http://localhost:5107",
+      "/providers": "http://localhost:5107",
+      "/teams": "http://localhost:5107",
       "/clubs": "http://localhost:5107",
       "/nations": "http://localhost:5107",
       "/players": "http://localhost:5107",

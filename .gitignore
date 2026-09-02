@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.db
+.env
+app.db
+frontend/node_modules/
+frontend/dist/
+_tmp_fmme_club.json

@@ -1,0 +1,4 @@
+Mapeamentos copiados do Football Manager Massive Editor (FMME)
+https://github.com/AlessandroCarcangiu/fm-pre-game-massive-editor
+Pastas originais: mapping_codes/*.json e settings/person.yaml (property 1348695145 = contract.club).
+IDs da primeira database FM26; validar contra a 2620 quando possível.

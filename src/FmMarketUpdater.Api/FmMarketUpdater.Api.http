@@ -1,0 +1,44 @@
+@FmMarketUpdater.Api_HostAddress = http://localhost:5107
+
+GET {{FmMarketUpdater.Api_HostAddress}}/health
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/clubs?q=Manchester%20City
+Accept: application/json
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/identities
+Content-Type: application/json
+
+{
+  "apiFootballPlayerId": 0,
+  "fmPlayerShortId": 48043873,
+  "displayName": "Kolomuani"
+}
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/export/xml
+Content-Type: application/json
+
+{
+  "changes": [
+    {
+      "fmPlayerId": 48043873,
+      "fromClubId": 868,
+      "toClubId": 679
+    }
+  ]
+}
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/export/from-transfers
+Content-Type: application/json
+
+{
+  "teamId": 50
+}

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FmMarketUpdater.Api/FmMarketUpdater.Api.csproj" />
+    <Project Path="src/FmMarketUpdater.Core/FmMarketUpdater.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FmMarketUpdater.Core.Tests/FmMarketUpdater.Core.Tests.csproj" />
+  </Folder>
+</Solution>

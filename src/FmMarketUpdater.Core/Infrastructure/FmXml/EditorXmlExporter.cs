@@ -1,0 +1,61 @@
+using System.Globalization;
+using System.Text;
+using FmMarketUpdater.Core.Application;
+using FmMarketUpdater.Core.Domain;
+
+namespace FmMarketUpdater.Core.Infrastructure.FmXml;
+
+/// <summary>
+/// Writes PGE import XML in the shape produced by FM26 Editor (exemploKolomuani.xml)
+/// and documented by FMME template_fm_export.xml + person.yaml club property.
+/// </summary>
+public sealed class EditorXmlExporter : IEditorXmlExporter
+{
+    public string ExportClubChanges(IReadOnlyList<ClubChange> changes, DateTimeOffset generatedAt)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        if (changes.Count == 0)
+            throw new ArgumentException("No club changes to export.", nameof(changes));
+
+        var local = generatedAt.ToLocalTime();
+        var time = local.ToString("HHmm", CultureInfo.InvariantCulture);
+        var xml = new StringBuilder(512 * changes.Count);
+        xml.AppendLine("<record>");
+        xml.AppendLine("\t<list id=\"verf\"/>");
+        xml.AppendLine("\t<list id=\"db_changes\">");
+        foreach (var change in changes)
+        {
+            if (change.FromClub.ShortId == change.ToClub.ShortId)
+                throw new InvalidOperationException($"Player {change.Player.ShortId} from/to club are the same ({change.ToClub.ShortId}).");
+
+            xml.AppendLine("\t\t<record>");
+            xml.AppendLine($"\t\t\t<integer id=\"database_table_type\" value=\"{FmEditorConstants.PersonTableType}\"/>");
+            xml.AppendLine($"\t\t\t<large id=\"db_unique_id\" value=\"{change.Player.LongId}\"/>");
+            xml.AppendLine($"\t\t\t<unsigned id=\"property\" value=\"{FmEditorConstants.ClubPropertyId}\"/>");
+            xml.AppendLine("\t\t\t<record id=\"new_value\">");
+            xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.ToClub.LongId}\"/>");
+            xml.AppendLine($"\t\t\t\t<integer id=\"DBID\" value=\"{change.ToClub.ShortId}\"/>");
+            xml.AppendLine("\t\t\t</record>");
+            xml.AppendLine($"\t\t\t<integer id=\"version\" value=\"{FmEditorConstants.XmlVersion}\"/>");
+            xml.AppendLine($"\t\t\t<integer id=\"db_random_id\" value=\"{Random.Shared.Next(1, int.MaxValue)}\"/>");
+            xml.AppendLine("\t\t\t<record id=\"odvl\">");
+            xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.FromClub.LongId}\"/>");
+            xml.AppendLine("\t\t\t</record>");
+            xml.AppendLine("\t\t</record>");
+        }
+
+        xml.AppendLine("\t</list>");
+        xml.AppendLine("\t<integer id=\"EDvb\" value=\"1\"/>");
+        xml.AppendLine("\t<string id=\"EDfb\" value=\"\"/>");
+        xml.AppendLine("\t<integer id=\"XSvC\" value=\"1\"/>");
+        xml.AppendLine($"\t<string id=\"EdBr\" value=\"{FmEditorConstants.EditorBranch}\"/>");
+        xml.AppendLine($"\t<date id=\"EdDt\" day=\"{local.Day}\" month=\"{local.Month}\" year=\"{local.Year}\" time=\"{time}\"/>");
+        xml.AppendLine($"\t<integer id=\"version\" value=\"{FmEditorConstants.XmlVersion}\"/>");
+        xml.AppendLine($"\t<integer id=\"rule_group_version\" value=\"{FmEditorConstants.RuleGroupVersion}\"/>");
+        xml.AppendLine("\t<boolean id=\"beta\" value=\"false\"/>");
+        xml.AppendLine($"\t<string id=\"orvs\" value=\"{FmEditorConstants.Orvs}\"/>");
+        xml.AppendLine($"\t<string id=\"svvs\" value=\"{FmEditorConstants.Svvs}\"/>");
+        xml.AppendLine("</record>");
+        return xml.ToString();
+    }
+}

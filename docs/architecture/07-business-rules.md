@@ -1,0 +1,185 @@
+# 07 — Regras de negócio
+
+Não reescreve as regras: localiza-as. Regras do **plano** que não existem no código estão no fim, marcadas como NÃO IMPLEMENTADAS.
+
+---
+
+## R1 — Conversão Unique ID FM (Fermat)
+
+| Campo | Valor |
+|---|---|
+| Regra | `LongId = ShortId * 4_294_967_297`. `FromLong` exige múltiplo exato. `FromRaw` trata valor ≥ fator e divisível como long, senão short. Short/long negativos lançam. |
+| Localização | `src/FmMarketUpdater.Core/Domain/FmId.cs` |
+| Componente | Domain |
+| Método | `FromShort` L11, `FromLong` L18, `FromRaw` L27, `TryFromRaw` L34 |
+| Entradas | `long` |
+| Dependências | Nenhuma |
+| Dados | Constante `FermatFactor` |
+| Efeitos | Exceções; IDs usados no XML (`large` / `DBID`) |
+| Confiança | CONFIRMADA |
+
+---
+
+## R2 — Constantes do XML PGE (DB 2620 / branch fm26)
+
+| Campo | Valor |
+|---|---|
+| Regra | `PersonTableType=1`, `ClubPropertyId=1348695145`, `XmlVersion=3733`, `RuleGroupVersion=1639`, `orvs/svvs=2620`, `EditorBranch=fm26-rel-prod` |
+| Localização | `Domain/FmEditorConstants.cs` L7–16; emitidas em `EditorXmlExporter.cs` L32–57 |
+| Componente | Domain + FmXml |
+| Método | `ExportClubChanges` |
+| Entradas | Nenhuma (constantes) |
+| Dependências | Comentário: PGE XML 2620 e FMME `person.yaml` |
+| Efeitos | Schema do XML gerado |
+| Confiança | CONFIRMADA no código; alinhamento com o jogo é INFERIDA (NOTICE e plano pedem validar contra 2620) |
+
+---
+
+## R3 — Não exportar mudança para o mesmo clube
+
+| Campo | Valor |
+|---|---|
+| Regra | Se `FromClub.ShortId == ToClub.ShortId`, o exporter lança `InvalidOperationException`. O serviço de export **não adiciona** `ClubChange` nesse caso. |
+| Localização | `TransferExportService.cs` L62–63; `EditorXmlExporter.cs` L28–29 |
+| Componente | Application + FmXml |
+| Método | `BuildAsync`; `ExportClubChanges` |
+| Entradas | IDs de clube |
+| Efeitos | Linha omitida **ou** 400 se XML direto com from=to (middleware) |
+| Confiança | CONFIRMADA |
+
+---
+
+## R4 — Export só com identidade + dois clubes resolvidos
+
+| Campo | Valor |
+|---|---|
+| Regra | `ClubChange` só se `identity != null` **e** `fromClub != null` **e** `toClub != null` **e** clubes diferentes. Sem UID FM gravado → `NoMatch` e fator `"POST /identities first."` |
+| Localização | `TransferExportService.cs` L49–68 |
+| Componente | `TransferExportService` |
+| Método | `BuildAsync` |
+| Entradas | `ExternalTransfer`, catálogo, SQLite |
+| Dependências | `IClubCatalog`, `IPlayerIdentityStore`, `MatchScorer` |
+| Efeitos | `xml` null se `changes.Count == 0` |
+| Confiança | CONFIRMADA |
+
+---
+
+## R5 — Matching efetivo no export (identidade conhecida)
+
+| Campo | Valor |
+|---|---|
+| Regra | Com identidade: score = `ExternalIdWeight` (100), status = **sempre** `ReviewRequired`. Não usa nascimento, nome, nacionalidade nem clube. |
+| Localização | `MatchScorer.cs` `ScoreKnownIdentity` L15–28; chamado em `TransferExportService.cs` L59 |
+| Componente | `MatchScorer` |
+| Entradas | `ExternalPlayer` (parcial), `PlayerIdentity` |
+| Efeitos | Metadados `matchStatus` / `matchScore` na resposta; **não** bloqueiam o XML se R4 passar |
+| Confiança | CONFIRMADA |
+
+`willExport` na API é `x.Change is not null`, não `MatchStatus.Confirmed`. CONFIRMADO `Program.cs` L148.
+
+---
+
+## R6 — Scoring por nome (código existente, não usado)
+
+| Campo | Valor |
+|---|---|
+| Regra | Nome exacto +30; mesmo “surname” (último token) +20; nacionalidade +10; clube +15. Status `ReviewRequired` se `score >= 70` e `fmId != null`; senão `NoMatch`. `Confirmed`/`Rejected` nunca são atribuídos aqui. |
+| Localização | `MatchScorer.ScoreNames` L30–65; `SharesSurname` L67 |
+| Componente | `MatchScorer` |
+| Chamadores de produção | Nenhum |
+| Confiança | CONFIRMADA existência; fluxo = código morto |
+
+---
+
+## R7 — Normalização de nomes
+
+| Campo | Valor |
+|---|---|
+| Regra | Trim, NFD, remove marcas, lowercase, remove `(women)`/`(men)`/`(w)`, colapsa não-alfanuméricos em espaço. |
+| Localização | `NameNormalizer.cs` L8–47 |
+| Componente | Application |
+| Método | `Normalize`; `Tokens` L49 |
+| Usado por | `JsonNameMapCatalog`, `Program` `/clubs` `/nations`, `MatchScorer.ScoreNames` |
+| Efeitos | Chaves de índice e busca |
+| Confiança | CONFIRMADA |
+
+---
+
+## R8 — Resolução de clube (men/women + fuzzy)
+
+| Campo | Valor |
+|---|---|
+| Regra | Sem “women”/“(w)” no pedido, tenta variante men. Com women, tenta women. Depois exact. Depois melhor overlap de tokens; aceita se `score >= 20`. Colisão de chave normalizada: substitui women por men. |
+| Localização | `JsonNameMapCatalog.cs` L45–93, L98–108 |
+| Componente | Mapping |
+| Método | `Resolve`, `AddNameIndex` |
+| Dados | `club.json` (e nation/competition se usados) |
+| Efeitos | `fromFm`/`toFm` no export; falha de resolve impede XML dessa linha (R4) |
+| Confiança | CONFIRMADA |
+
+---
+
+## R9 — Lista vazia de changes no exporter
+
+| Campo | Valor |
+|---|---|
+| Regra | `ExportClubChanges` lança se `changes.Count == 0`. O serviço evita isso passando `xml = null` em vez de chamar o exporter. |
+| Localização | `EditorXmlExporter.cs` L17–18 vs `TransferExportService.cs` L72 |
+| Confiança | CONFIRMADA |
+
+---
+
+## R10 — API-Football exige chave
+
+| Campo | Valor |
+|---|---|
+| Regra | Sem `ApiKey` → `InvalidOperationException` (mensagem BYOK). Middleware API → HTTP 400 `{ error }`. |
+| Localização | `ApiFootballProvider.EnsureConfigured` L130–136; `Program.cs` L31–41 |
+| Confiança | CONFIRMADA |
+
+---
+
+## R11 — Resiliência HTTP
+
+| Campo | Valor |
+|---|---|
+| Regra | Máx. 3 requests em voo (`SemaphoreSlim(3)`). Retry: 3 tentativas; 429 espera Retry-After ou backoff 2^(n+1)s; 5xx espera 400ms×tentativa. Plantel: páginas de 20 até 20 páginas. Timeout HttpClient 30s. |
+| Localização | `ApiFootballProvider` L21, L71–88, L92–128; DI L42 |
+| Confiança | CONFIRMADA |
+
+---
+
+## R12 — UI: playerId tem prioridade sobre teamId
+
+| Campo | Valor |
+|---|---|
+| Regra | Se `playerApiId` preenchido, o body é `{ playerId }`; senão `{ teamId }`. |
+| Localização | `frontend/src/App.jsx` L42–44 |
+| Confiança | CONFIRMADA |
+
+Na API, `PlayerId` também ganha a `TeamId` (`Program.cs` L120–123). CONFIRMADO.
+
+---
+
+## R13 — Género no catálogo
+
+| Campo | Valor |
+|---|---|
+| Regra | `(women)` / `(men)` no nome JSON → `GenderTag`. Strip para segundo índice. |
+| Localização | `JsonNameMapCatalog` `ExtractGender` L137, `StripGender` L129 |
+| Confiança | CONFIRMADA |
+
+---
+
+## Regras do plano **não** presentes no código
+
+| Plano | Código |
+|---|---|
+| Nada se aplica sem Confirmar na UI | Exporta se R4 verdadeiro; status fica `ReviewRequired` |
+| Matching nascimento + nação + clube | `ScoreNames` morto; `BirthDate` parseado na API mas não usado no export |
+| Cache / TTL / lastSync por clube | Ausente |
+| Validar jogador no catálogo FM importado | Não há catálogo de jogadores FM, só identidades manuais |
+| Logs `SYNC_STARTED` / `PLAYER_MATCHED` | Ausente |
+| Import XML PGE | Ausente |
+
+Conflito: documentação de planeamento **não** descreve o comportamento atual. Prioridade: código.

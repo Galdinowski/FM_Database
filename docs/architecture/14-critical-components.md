@@ -1,0 +1,138 @@
+# 14 — Componentes críticos e acoplamento
+
+Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
+
+---
+
+## JsonNameMapCatalog + club.json
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Índice nome FM ↔ Unique ID |
+| Chamado por | DI startup; `/health`; `/clubs`; `/nations` (outra instância); `TransferExportService` |
+| Depende de | `NameNormalizer`, `FmId`, ficheiros JSON |
+| Módulos afetados | Api, Application export, Tests |
+| Banco afetado | Nenhum SQL; JSON crítico |
+| Integrações | FMME mapping |
+| Acoplamento | **CRÍTICO** |
+| Risco | Startup carrega ~90k clubes; resolve fuzzy pode escolher clube errado; IDs podem não ser 2620 |
+
+---
+
+## TransferExportService
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Orquestra transfers → matches → XML |
+| Chamado por | `POST /export/from-transfers` (UI) |
+| Depende de | `IFootballDataProvider`, `IClubCatalog`, `IPlayerIdentityStore`, `IEditorXmlExporter`, `MatchScorer` |
+| Acoplamento | **ALTO** |
+| Risco | Qualquer mudança de contrato quebra o único fluxo de produto |
+
+---
+
+## ApiFootballProvider
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Única fonte de mercado |
+| Chamado por | `/players`, `/transfers`, `TransferExportService` |
+| Depende de | HttpClient, Options, ILogger |
+| Integrações | API-Football |
+| Acoplamento | **ALTO** |
+| Risco | Quota, parse frágil, chave em falta |
+
+---
+
+## NameNormalizer
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Canonicalizar nomes |
+| Chamado por | Catalog, Program search, ScoreNames |
+| Acoplamento | **ALTO** |
+| Risco | Mudar tokens parte índices e resolve de clubes (City, PSG, etc.) |
+
+---
+
+## FmId
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | short ↔ long |
+| Chamado por | Catalog, export XML, `/export/xml`, testes |
+| Acoplamento | **ALTO** |
+| Risco | XML rejeitado pelo PGE se o fator estiver errado |
+
+---
+
+## EditorXmlExporter + FmEditorConstants
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Write-path oficial do produto |
+| Chamado por | `/export/xml`, `TransferExportService` |
+| Acoplamento | **ALTO** |
+| Risco | Kill-switch do plano: XML não aceite → produto para; `Random` impede diffs estáveis |
+
+---
+
+## SqlitePlayerIdentityStore
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Única memória de “este jogador API é este UID FM” |
+| Chamado por | `/identities`, export |
+| Banco | `player_identities` |
+| Acoplamento | **ALTO** |
+| Risco | Sem unique em FM id; perda do `app.db` = precisa re-vincular todos |
+
+---
+
+## Program.cs (host)
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Todas as rotas |
+| Acoplamento | **ALTO** (god file do host) |
+| Risco | Regras de busca misturadas com HTTP |
+
+---
+
+## App.jsx
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Única UI |
+| Acoplamento | **MÉDIO** (só 2 endpoints) |
+| Risco | teamId default `50` (City); sem confirmação de changeset |
+
+---
+
+## MatchScorer
+
+| Campo | Valor |
+|---|---|
+| Acoplamento | **MÉDIO** |
+| Motivo | Singleton injetado no export, mas só `ScoreKnownIdentity`; `ScoreNames` morto |
+| Risco | Agentes podem “ativar” matching automático sem perceber que a UI não confirma |
+
+---
+
+## ICompetitionCatalog
+
+| Campo | Valor |
+|---|---|
+| Acoplamento | **BAIXO** |
+| Motivo | Carregado (~1825 entradas) e nunca lido |
+| Risco | Custo de startup sem benefício |
+
+---
+
+## Utilitários / globais
+
+- `Random.Shared` no XML.
+- `AppContext.BaseDirectory` para mapping.
+- Três singletons de catálogo = dependência global de memória.
+
+Não há static service locator além do startup. `NameNormalizer` e `FmId` são static/value — pontos de alto impacto.

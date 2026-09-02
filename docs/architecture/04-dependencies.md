@@ -49,7 +49,11 @@ EF puxa o restante do EF Core (transitivo; não listado no csproj).
 | `FmMarketUpdater.Core` (DI) | Application, Infrastructure.*, Domain | composição |
 | `FmMarketUpdater.Core.Application` | `FmMarketUpdater.Core.Domain` | uso direto |
 | `FmMarketUpdater.Core.Infrastructure.Mapping` | Application + Domain | implementação + `NameNormalizer` |
+| `FmMarketUpdater.Core.Infrastructure.Http` | Application + Domain | helpers |
 | `FmMarketUpdater.Core.Infrastructure.ApiFootball` | Application + Domain | implementação |
+| `FmMarketUpdater.Core.Infrastructure.Sportmonks` | Application + Domain | implementação |
+| `FmMarketUpdater.Core.Infrastructure.ISports` | Application + Domain | implementação |
+| `FmMarketUpdater.Core.Infrastructure.Transfermarkt` | Application + Domain | implementação |
 | `FmMarketUpdater.Core.Infrastructure.FmXml` | Application + Domain | implementação |
 | `FmMarketUpdater.Core.Infrastructure.Persistence` | Application + Domain | implementação |
 | `FmMarketUpdater.Core.Domain` | — | sem deps internas |
@@ -65,10 +69,11 @@ Application **não** tem `using` de Infrastructure. CONFIRMADO.
 | `ICompetitionCatalog` | `JsonNameMapCatalog` instância `kind=competition` | Singleton | L23 |
 | `IEditorXmlExporter` | `EditorXmlExporter` | Singleton | L24 |
 | `MatchScorer` | concreto (sem interface) | Singleton | L25 |
-| `IFootballDataProvider` | `ApiFootballProvider` | HttpClient (typed) | L37 |
-| `AppDbContext` | EF | Scoped | L33 |
-| `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Scoped | L34 |
-| `ITransferExportService` | `TransferExportService` | Scoped | L35 |
+| `IFootballDataProvider` | 4 typed HttpClients registados também como `IFootballDataProvider` | Transient | `ServiceCollectionExtensions.cs` |
+| `IFootballDataRouter` | `FootballDataRouter` | Scoped | idem |
+| `AppDbContext` | EF | Scoped | idem |
+| `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Scoped | idem |
+| `ITransferExportService` | `TransferExportService` | Scoped | idem |
 
 Uma **mesma classe** (`JsonNameMapCatalog`) implementa três interfaces de catálogo, mas são **três instâncias** distintas (ficheiros diferentes). CONFIRMADO.
 
@@ -76,6 +81,7 @@ Uma **mesma classe** (`JsonNameMapCatalog`) implementa três interfaces de catá
 
 | Origem | Destino | Como |
 |---|---|---|
+| `TransferExportService` | `FootballDataRouter` | ctor |
 | `TransferExportService` | `MatchScorer` | ctor |
 | `TransferExportService` | `FmId.FromShort` | `BuildAsync` |
 | `MatchScorer` | `NameNormalizer` | `ScoreNames` (método sem chamador de produção) |
@@ -90,11 +96,12 @@ Uma **mesma classe** (`JsonNameMapCatalog`) implementa três interfaces de catá
 
 | Função UI | Método | Path |
 |---|---|---|
+| `useProviders` | GET | `/providers` |
 | `ReviewPage.load` | POST | `/export/from-transfers` |
 | `ReviewPage.linkIdentity` | POST | `/identities` |
 | `XmlPage.generate` | POST | `/export/from-transfers` |
 
-Proxy Vite (dev): `/health`, `/clubs`, `/nations`, `/players`, `/transfers`, `/identities`, `/export` → `http://localhost:5107`.
+Proxy Vite (dev): `/health`, `/providers`, `/teams`, `/clubs`, `/nations`, `/players`, `/transfers`, `/identities`, `/export` → `http://localhost:5107`.
 
 ## Superfície não usada (código vivo, sem chamador de produto)
 
@@ -102,11 +109,11 @@ Proxy Vite (dev): `/health`, `/clubs`, `/nations`, `/players`, `/transfers`, `/i
 |---|---|---|
 | `ICompetitionCatalog` | Sim (DI) | Não |
 | `INameMapCatalog.ResolveByShortId` | Sim | Não (só definição) |
-| `IFootballDataProvider.SearchTeamsAsync` | Sim | Não (sem rota) |
+| `IFootballDataProvider.SearchTeamsAsync` | Sim | `GET /teams` (UI não chama) |
 | `ITransferExportService.BuildXml` | Sim | Não (API usa `IEditorXmlExporter` direto) |
 | `MatchScorer.ScoreNames` | Sim | Não |
 | `MatchScorer` pesos birth/name/nation/club | Sim | Não no caminho de export |
-| `GET /clubs` `/nations` `/players` `/transfers` `/identities` `/health` | Sim | UI não chama |
+| `GET /clubs` `/nations` `/players` `/transfers` `/identities` `/teams` `/health` | Sim | UI só `/providers` + export + identities |
 | `POST /export/xml` | Sim | UI não chama (há `.http`) |
 
 Confiança: CONFIRMADA por grep no `src/` e `frontend/src/`.

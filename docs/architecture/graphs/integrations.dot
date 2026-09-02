@@ -1,0 +1,29 @@
+digraph integrations {
+  rankdir=LR;
+  labelloc=t;
+  label="Integrações externas e saída";
+  node [shape=box, style=rounded];
+
+  router [label="FootballDataRouter"];
+  apif [label="v3.football.api-sports.io", shape=ellipse];
+  sm [label="api.sportmonks.com/v3", shape=ellipse];
+  is [label="api.isportsapi.com", shape=ellipse];
+  tm [label="transfermarkt-api REST", shape=ellipse];
+  catalog [label="JsonNameMapCatalog"];
+  fmme [label="FMME mapping JSON\n(cópia local)", shape=ellipse];
+  exporter [label="EditorXmlExporter"];
+  xml [label="XML string"];
+  human [label="Utilizador"];
+  pge [label="Pre-Game Editor", shape=ellipse];
+  fm [label="FM26 2620", shape=ellipse];
+
+  router -> apif [label="BYOK"];
+  router -> sm [label="token Free"];
+  router -> is [label="trial key"];
+  router -> tm [label="Enabled"];
+  catalog -> fmme [label="File.OpenRead"];
+  exporter -> xml;
+  xml -> human;
+  human -> pge [label="import"];
+  pge -> fm [label="FMF / novo save"];
+}

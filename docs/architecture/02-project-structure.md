@@ -18,7 +18,11 @@ FM_API
 │   ├── Domain
 │   ├── Application
 │   └── Infrastructure
+│       ├── Http
 │       ├── ApiFootball
+│       ├── Sportmonks
+│       ├── ISports
+│       ├── Transfermarkt
 │       ├── Mapping
 │       ├── FmXml
 │       └── Persistence
@@ -32,7 +36,7 @@ FM_API
 │   └── FmMarketUpdater.Core.Tests   tests/FmMarketUpdater.Core.Tests/
 │
 ├── Integrações
-│   ├── API-Football                 ApiFootballProvider
+│   ├── API-Football / Sportmonks / iSports / Transfermarkt
 │   ├── FMME mapping                 Data/mapping + NOTICE.txt
 │   └── PGE XML (saída)              EditorXmlExporter
 │
@@ -62,13 +66,20 @@ FM_API
 | `src/FmMarketUpdater.Core/FmMarketUpdater.Core.csproj` | Projeto |
 | `src/FmMarketUpdater.Core/ServiceCollectionExtensions.cs` | DI |
 | `src/FmMarketUpdater.Core/Application/Contracts.cs` | Interfaces + DTOs app |
+| `src/FmMarketUpdater.Core/Application/FootballDataRouter.cs` | Resolução da fonte |
+| `src/FmMarketUpdater.Core/Application/PlayerIdentityBinder.cs` | Body identidade (legado + novo) |
 | `src/FmMarketUpdater.Core/Application/TransferExportService.cs` | Serviço |
 | `src/FmMarketUpdater.Core/Application/MatchScorer.cs` | Scoring |
 | `src/FmMarketUpdater.Core/Application/NameNormalizer.cs` | Normalização |
 | `src/FmMarketUpdater.Core/Domain/Models.cs` | Records de domínio |
 | `src/FmMarketUpdater.Core/Domain/FmId.cs` | Value object |
 | `src/FmMarketUpdater.Core/Domain/FmEditorConstants.cs` | Constantes PGE |
+| `src/FmMarketUpdater.Core/Infrastructure/Http/ResilientHttp.cs` | Retry 429/5xx + gate |
+| `src/FmMarketUpdater.Core/Infrastructure/Http/FootballJson.cs` | Parse JSON flexível |
 | `src/FmMarketUpdater.Core/Infrastructure/ApiFootball/ApiFootballProvider.cs` | Cliente + options |
+| `src/FmMarketUpdater.Core/Infrastructure/Sportmonks/SportmonksProvider.cs` | Cliente plano Free |
+| `src/FmMarketUpdater.Core/Infrastructure/ISports/ISportsProvider.cs` | Cliente trial + cache dump |
+| `src/FmMarketUpdater.Core/Infrastructure/Transfermarkt/TransfermarktProvider.cs` | Cliente wrapper REST |
 | `src/FmMarketUpdater.Core/Infrastructure/Mapping/JsonNameMapCatalog.cs` | Catálogo |
 | `src/FmMarketUpdater.Core/Infrastructure/FmXml/EditorXmlExporter.cs` | Exporter |
 | `src/FmMarketUpdater.Core/Infrastructure/Persistence/SqliteStore.cs` | EF + store |
@@ -76,7 +87,8 @@ FM_API
 | `src/FmMarketUpdater.Core/Data/mapping/nation.json` | Dados (226) |
 | `src/FmMarketUpdater.Core/Data/mapping/competition.json` | Dados (1825) |
 | `src/FmMarketUpdater.Core/Data/mapping/NOTICE.txt` | Proveniência FMME |
-| `tests/FmMarketUpdater.Core.Tests/CatalogAndXmlTests.cs` | Testes |
+| `tests/FmMarketUpdater.Core.Tests/CatalogAndXmlTests.cs` | Testes ID/catalog/XML |
+| `tests/FmMarketUpdater.Core.Tests/ProviderParserTests.cs` | Parsers + router + binder |
 | `tests/FmMarketUpdater.Core.Tests/FmMarketUpdater.Core.Tests.csproj` | Projeto teste |
 | `frontend/package.json` | npm |
 | `frontend/package-lock.json` | Lock |
@@ -94,7 +106,6 @@ Não existem no repositório (pesquisa por extensão/nome):
 - `.sql`, `.prisma`, migrations EF
 - `Dockerfile`, `docker-compose*`
 - `.github/`, pipelines
-- `README.md` na raiz
 - autenticação / Identity
 - workers, jobs, filas, mensageria
 - testes de API ou frontend

@@ -54,7 +54,7 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 | Campo | Valor |
 |---|---|
 | Regra | `ClubChange` só se `identity != null` **e** `fromClub != null` **e** `toClub != null` **e** clubes diferentes. Sem UID FM gravado → `NoMatch` e fator `"POST /identities first."` |
-| Localização | `TransferExportService.cs` L49–68 |
+| Localização | `TransferExportService.cs` (`GetAsync(transfer.Source, transfer.PlayerExternalId)`) |
 | Componente | `TransferExportService` |
 | Método | `BuildAsync` |
 | Entradas | `ExternalTransfer`, catálogo, SQLite |
@@ -129,12 +129,12 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 
 ---
 
-## R10 — API-Football exige chave
+## R10 — Cada provider exige a sua config
 
 | Campo | Valor |
 |---|---|
-| Regra | Sem `ApiKey` → `InvalidOperationException` (mensagem BYOK). Middleware API → HTTP 400 `{ error }`. |
-| Localização | `ApiFootballProvider.EnsureConfigured` L130–136; `Program.cs` L31–41 |
+| Regra | Sem chave/token (ou Transfermarkt `Enabled=false`) → `IsConfigured=false`. `Resolve` lança `MissingConfigMessage`. Middleware → HTTP 400. |
+| Localização | cada provider `EnsureConfigured`; `FootballDataRouter.Resolve` |
 | Confiança | CONFIRMADA |
 
 ---
@@ -143,21 +143,31 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 
 | Campo | Valor |
 |---|---|
-| Regra | Máx. 3 requests em voo (`SemaphoreSlim(3)`). Retry: 3 tentativas; 429 espera Retry-After ou backoff 2^(n+1)s; 5xx espera 400ms×tentativa. Plantel: páginas de 20 até 20 páginas. Timeout HttpClient 30s. |
-| Localização | `ApiFootballProvider` L21, L71–88, L92–128; DI L42 |
+| Regra | `ResilientHttp`: 3 tentativas; 429 espera Retry-After ou backoff 2^(n+1)s; 5xx 400ms×tentativa; timeout 30s. Gates: API-Football 3, Sportmonks 2, iSports 1, Transfermarkt 1. Sportmonks transfers capados a `MaxTransferPages`. iSports dump `/transfer` cacheado `TransferCacheMinutes` (mín. 5). |
+| Localização | `Infrastructure/Http/ResilientHttp.cs`; options de cada provider |
 | Confiança | CONFIRMADA |
 
 ---
 
-## R12 — UI: playerId tem prioridade sobre teamId
+## R12 — UI: playerId tem prioridade sobre teamId; source no body
 
 | Campo | Valor |
 |---|---|
-| Regra | Se `playerApiId` preenchido, o body é `{ playerId }`; senão `{ teamId }`. |
-| Localização | `frontend/src/App.jsx` L42–44 |
+| Regra | Se `playerApiId` preenchido, body `{ source, playerId }`; senão `{ source, teamId }`. |
+| Localização | `frontend/src/App.jsx` |
 | Confiança | CONFIRMADA |
 
-Na API, `PlayerId` também ganha a `TeamId` (`Program.cs` L120–123). CONFIRMADO.
+Na API, `PlayerId` também ganha a `TeamId`. IDs aceitam JSON string ou number (`ReadId`). CONFIRMADO.
+
+---
+
+## R14 — Identidade é por fonte
+
+| Campo | Valor |
+|---|---|
+| Regra | PK `(Source, ExternalPlayerId)`. Binder: sem `source` assume `api-football`; `apiFootballPlayerId` preenche o id externo. |
+| Localização | `PlayerIdentityBinder`, `SqliteStore` |
+| Confiança | CONFIRMADA |
 
 ---
 
@@ -177,7 +187,7 @@ Na API, `PlayerId` também ganha a `TeamId` (`Program.cs` L120–123). CONFIRMAD
 |---|---|
 | Nada se aplica sem Confirmar na UI | Exporta se R4 verdadeiro; status fica `ReviewRequired` |
 | Matching nascimento + nação + clube | `ScoreNames` morto; `BirthDate` parseado na API mas não usado no export |
-| Cache / TTL / lastSync por clube | Ausente |
+| Cache / TTL / lastSync por clube | Só dump iSports em memória |
 | Validar jogador no catálogo FM importado | Não há catálogo de jogadores FM, só identidades manuais |
 | Logs `SYNC_STARTED` / `PLAYER_MATCHED` | Ausente |
 | Import XML PGE | Ausente |

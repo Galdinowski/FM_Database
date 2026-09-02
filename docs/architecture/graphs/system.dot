@@ -1,0 +1,35 @@
+digraph system {
+  rankdir=TB;
+  labelloc=t;
+  label="FM26 Market Updater — visão de sistema (as-built)";
+  node [shape=box, style=rounded];
+
+  user [label="Utilizador"];
+  ui [label="frontend React\n:5173"];
+  api [label="FmMarketUpdater.Api\n:5107"];
+  core [label="FmMarketUpdater.Core"];
+  router [label="FootballDataRouter"];
+  apif [label="API-Football"];
+  sm [label="Sportmonks Free"];
+  is [label="iSports trial"];
+  tm [label="Transfermarkt wrapper"];
+  json [label="FMME mapping JSON"];
+  sqlite [label="SQLite\nSource+ExternalPlayerId"];
+  xml [label="XML PGE"];
+  pge [label="PGE → FMF → FM26"];
+
+  user -> ui;
+  user -> api [label="Swagger / .http"];
+  ui -> api [label="HTTP JSON"];
+  api -> core;
+  core -> router;
+  router -> apif;
+  router -> sm;
+  router -> is;
+  router -> tm;
+  core -> json [label="load once"];
+  core -> sqlite;
+  core -> xml;
+  xml -> user [label="download"];
+  user -> pge [label="import manual"];
+}

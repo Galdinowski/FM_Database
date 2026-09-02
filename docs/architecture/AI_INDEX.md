@@ -21,9 +21,9 @@ Antes de modificar código:
 App **local** híbrida: API ASP.NET Core 8 (Minimal APIs) + biblioteca `FmMarketUpdater.Core` + UI React/Vite.
 
 - Runtime: .NET 8, Node (Vite 5 / React 18)
-- Persistência: SQLite via EF Core (`player_identities`)
+- Persistência: SQLite via EF Core (`player_identities` PK `Source` + `ExternalPlayerId`)
 - Catálogo FM: JSON estático FMME (`club.json` ~90k, `nation.json` 226, `competition.json` 1825)
-- Integração: API-Football v3 (BYOK, header `x-apisports-key`)
+- Integrações mercado: API-Football, Sportmonks (free 2 ligas), iSports (trial), Transfermarkt via REST wrapper (opcional). BYOK. Router `IFootballDataRouter`
 - Saída: XML do Pre-Game Editor FM26 (alteração de clube)
 
 Detalhe: [01-technology-stack.md](01-technology-stack.md)
@@ -34,7 +34,7 @@ Detalhe: [01-technology-stack.md](01-technology-stack.md)
 |---|---|---|---|
 | `FmMarketUpdater.Api` | Web API | `src/FmMarketUpdater.Api/` | Endpoints HTTP, CORS, Swagger, middleware de erro |
 | `FmMarketUpdater.Core` | Class library | `src/FmMarketUpdater.Core/` | Domínio, aplicação, infra, DI |
-| `FmMarketUpdater.Core.Tests` | xUnit | `tests/FmMarketUpdater.Core.Tests/` | FmId, NameNormalizer, catálogo de clubes, XML |
+| `FmMarketUpdater.Core.Tests` | xUnit | `tests/FmMarketUpdater.Core.Tests/` | FmId, catálogo, XML, parsers, router |
 | `fm-market-updater-ui` | SPA | `frontend/` | Dois ecrãs: revisão / gerar XML |
 | `FmMarketUpdater.slnx` | Solution | raiz | Agrupa src + tests; **não** inclui frontend |
 
@@ -45,14 +45,15 @@ Detalhe: [01-technology-stack.md](01-technology-stack.md)
 | Módulo | Path | Responsabilidade |
 |---|---|---|
 | Api host | `src/FmMarketUpdater.Api/Program.cs` | Rotas e DTOs HTTP |
-| Domain | `src/FmMarketUpdater.Core/Domain/` | `FmId`, modelos, constantes PGE |
-| Application | `src/FmMarketUpdater.Core/Application/` | Contratos, export, matching, normalização |
+| Domain | `src/FmMarketUpdater.Core/Domain/` | `FmId`, modelos, constantes PGE, `FootballSources` |
+| Application | `src/FmMarketUpdater.Core/Application/` | Contratos, router, export, matching, binder de identidade |
 | Mapping | `src/FmMarketUpdater.Core/Infrastructure/Mapping/` | Catálogo JSON FMME |
-| ApiFootball | `src/FmMarketUpdater.Core/Infrastructure/ApiFootball/` | Cliente HTTP |
-| FmXml | `src/FmMarketUpdater.Core/Infrastructure/FmXml/` | Geração XML |
-| Persistence | `src/FmMarketUpdater.Core/Infrastructure/Persistence/` | SQLite identidades |
-| Composition | `src/FmMarketUpdater.Core/ServiceCollectionExtensions.cs` | DI |
-| UI | `frontend/src/App.jsx` | Consumo de `/export/from-transfers` e `POST /identities` |
+| Http | `Infrastructure/Http/` | `ResilientHttp`, `FootballJson` |
+| ApiFootball / Sportmonks / ISports / Transfermarkt | `Infrastructure/*/` | Clientes HTTP |
+| FmXml | `Infrastructure/FmXml/` | Geração XML |
+| Persistence | `Infrastructure/Persistence/` | SQLite identidades + schema ensure |
+| Composition | `ServiceCollectionExtensions.cs` | DI |
+| UI | `frontend/src/App.jsx` | Fonte + `/export/from-transfers` + `POST /identities` |
 
 Índice: [indexes/modules.md](indexes/modules.md) · [03-modules.md](03-modules.md)
 
@@ -62,24 +63,26 @@ Fluxo principal (CONFIRMADO):
 
 ```text
 App.jsx (ReviewPage / XmlPage)
-  → POST /export/from-transfers
+  → POST /export/from-transfers { source, teamId|playerId }
       → TransferExportService
-          → ApiFootballProvider
+          → FootballDataRouter.Resolve(source)
+          → IFootballDataProvider.GetTransfers*
           → JsonNameMapCatalog (clubes)
-          → SqlitePlayerIdentityStore
+          → SqlitePlayerIdentityStore.GetAsync(source, externalId)
           → MatchScorer (só identidade conhecida)
           → EditorXmlExporter
 ```
 
-Índice: [indexes/components.md](indexes/components.md) · [indexes/classes.md](indexes/classes.md) · [indexes/methods.md](indexes/methods.md)
+Índice: [indexes/components.md](indexes/components.md)
 
 ## Critical Components
 
 | Componente | Acoplamento | Porquê |
 |---|---|---|
 | `JsonNameMapCatalog` + `club.json` | CRÍTICO | ~90k clubes em memória; resolve nomes API → UID FM |
-| `TransferExportService` | ALTO | Orquestra o único fluxo de produto |
-| `ApiFootballProvider` | ALTO | Única fonte externa; quota/429 |
+| `TransferExportService` | ALTO | Orquestra o fluxo de produto |
+| `FootballDataRouter` | ALTO | Escolha da fonte; falha se nenhuma estiver configurada |
+| Providers HTTP | ALTO | Quota/429; Transfermarkt não oficial |
 | `NameNormalizer` | ALTO | Usado por catálogo, API e scorer |
 | `FmId` | ALTO | Conversão short ↔ long (fator Fermat) |
 | `EditorXmlExporter` | ALTO | Write-path para o PGE |
@@ -103,9 +106,9 @@ Detalhe: [04-dependencies.md](04-dependencies.md)
 ## Database
 
 - SQLite: `%LOCALAPPDATA%\FmMarketUpdater\app.db`
-- Tabela: `player_identities` (PK `ApiFootballPlayerId`)
-- Sem migrations; `EnsureCreated()` no startup da API
-- Catálogos: JSON em `src/FmMarketUpdater.Core/Data/mapping/` (não são SQL)
+- Tabela: `player_identities` (PK `Source` + `ExternalPlayerId`)
+- Schema: `EnsureCreated` + migração one-shot da PK antiga `ApiFootballPlayerId`
+- Catálogos: JSON em `src/FmMarketUpdater.Core/Data/mapping/`
 
 Detalhe: [08-database.md](08-database.md)
 
@@ -113,21 +116,24 @@ Detalhe: [08-database.md](08-database.md)
 
 | Sistema | Tipo | Componente | Uso real |
 |---|---|---|---|
-| API-Football v3 | REST | `ApiFootballProvider` | transfers, players; `SearchTeamsAsync` sem endpoint HTTP |
+| API-Football v3 | REST oficial | `ApiFootballProvider` | free 100/dia |
+| Sportmonks v3 | REST oficial | `SportmonksProvider` | free 2 ligas |
+| iSports | REST oficial | `ISportsProvider` | trial 15 dias; cache dump transfers |
+| Transfermarkt wrapper | REST não oficial | `TransfermarktProvider` | `Enabled=false` por omissão |
 | FMME mapping JSON | ficheiros locais | `JsonNameMapCatalog` | club / nation / competition |
-| FM26 Pre-Game Editor | XML gerado | `EditorXmlExporter` | importação manual pelo utilizador |
+| FM26 Pre-Game Editor | XML gerado | `EditorXmlExporter` | importação manual |
 | Vite proxy | dev | `frontend/vite.config.js` | encaminha rotas para `:5107` |
 
 Detalhe: [09-integrations.md](09-integrations.md)
 
 ## Architecture Risks
 
-- Plano em `docs/FM26-MARKET-UPDATER-ANALYSIS.md` descreve importador PGE, cache, review Confirm/Reject e matching por nome — **não implementados**.
-- `MatchScorer.ScoreNames` e `ICompetitionCatalog` estão registados/escritos mas **não entram no fluxo de export**.
-- Matching efetivo = identidade manual (`POST /identities`) + resolução de clube por nome.
-- Sem autenticação; CORS localhost; chave API só no backend (BYOK).
-- XML usa `Random.Shared` em `db_random_id` (não determinístico).
-- Sem git, CI, Docker ou testes de API/UI/`TransferExportService`.
+- Plano em `docs/FM26-MARKET-UPDATER-ANALYSIS.md` descreve importador PGE, cache genérico, review Confirm/Reject — **não implementados**.
+- Transfermarkt não é API oficial; depende de wrapper comunitário; desligável.
+- iSports não tem plano gratuito permanente.
+- Sportmonks free não cobre Premier League / top 5.
+- Matching efetivo = identidade manual + resolução de clube por nome.
+- Sem autenticação; CORS localhost; chaves só no backend (BYOK).
 
 Detalhe: [16-architecture-risks.md](16-architecture-risks.md)
 

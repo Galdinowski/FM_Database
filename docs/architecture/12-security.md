@@ -21,11 +21,9 @@ Procurado: `password`, `secret`, `token`, `api_key`, `ApiKey`, connection string
 
 | Local | Conteúdo documentável |
 |---|---|
-| `appsettings.json` `ApiFootball:ApiKey` | `SENSITIVE_VALUE_PRESENT` (campo existe; valor no repo é string vazia) |
-| `appsettings.Development.json` `ApiFootball:ApiKey` | `SENSITIVE_VALUE_PRESENT` (vazio) |
-| `ApiFootballProvider` header `x-apisports-key` | usa options em memória; **não logar** |
-| Connection string SQLite | `Data Source={dbPath}` — path local, sem password |
-| Frontend | **não** envia nem lê a chave da API-Football. CONFIRMADO `App.jsx` |
+| `appsettings.json` chaves ApiFootball / Sportmonks / ISports / Transfermarkt | `SENSITIVE_VALUE_PRESENT` (valores no repo vazios; Transfermarkt Enabled=false) |
+| Headers/query outbound | `x-apisports-key`, `api_token`, `api_key` — **não logar** a query |
+| Frontend | **não** envia nem lê chaves. CONFIRMADO `App.jsx` |
 
 A chave real deve viver em user-secrets / env `ApiFootball__ApiKey` na máquina do utilizador (BYOK). Não há ficheiro de secrets commitado com valor preenchido **neste** snapshot.
 
@@ -38,7 +36,7 @@ Nenhuma (sem hash de password, sem TLS custom). HTTPS do perfil `https` é Kestr
 ## Armazenamento de credenciais
 
 - Options pattern + header HTTP outbound.
-- SQLite só identidades (api id, fm id, nome) — não é credencial.
+- SQLite identidades (`Source`, `ExternalPlayerId`, fm id, nome) — não é credencial.
 - `club.json` contém IDs de jogo, não contas de utilizador.
 
 ## Superfície de risco local
@@ -48,8 +46,8 @@ Nenhuma (sem hash de password, sem TLS custom). HTTPS do perfil `https` é Kestr
 | API aberta na LAN se bind `0.0.0.0` | `applicationUrl` atual é localhost | PROVÁVEL seguro em launchSettings; `AllowedHosts *` não ajuda se bind mudar |
 | CORS any method/header | esperado para SPA local | CONFIRMADA |
 | Swagger em todos os ambientes | `UseSwagger` sem `if (Development)` | CONFIRMADA |
-| Quota / abuso da chave BYOK | UI pode disparar `/export/from-transfers` repetido; sem cache | CONFIRMADA ausência de cache |
+| Quota / abuso da chave BYOK | UI dispara HTTP real; cache só no dump iSports | CONFIRMADA |
 
 ## Middleware
 
-Único middleware custom: captura `InvalidOperationException` e devolve 400 JSON `{ error: message }`. Pode vazar mensagem da API-Football (`errors` serializado) para o cliente. CONFIRMADO `ThrowIfApiError` + middleware. Não há stack trace intencional.
+Único middleware custom: captura `InvalidOperationException` → 400 `{ error }`. `ResilientHttp` pode incluir um recorte do body HTTP (sem query) na mensagem. Não há stack trace intencional.

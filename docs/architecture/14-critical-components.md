@@ -25,9 +25,20 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 |---|---|
 | Responsabilidade | Orquestra transfers → matches → XML |
 | Chamado por | `POST /export/from-transfers` (UI) |
-| Depende de | `IFootballDataProvider`, `IClubCatalog`, `IPlayerIdentityStore`, `IEditorXmlExporter`, `MatchScorer` |
+| Depende de | `IFootballDataRouter`, `IClubCatalog`, `IPlayerIdentityStore`, `IEditorXmlExporter`, `MatchScorer` |
 | Acoplamento | **ALTO** |
 | Risco | Qualquer mudança de contrato quebra o único fluxo de produto |
+
+---
+
+## FootballDataRouter + providers
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Escolher fonte; 4 adapters de mercado (só free/trial) |
+| Chamado por | `/providers`, `/teams`, `/players`, `/transfers`, `TransferExportService` |
+| Acoplamento | **ALTO** |
+| Risco | Quota; Sportmonks 2 ligas; iSports sem free permanente; Transfermarkt não oficial |
 
 ---
 
@@ -35,12 +46,8 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 
 | Campo | Valor |
 |---|---|
-| Responsabilidade | Única fonte de mercado |
-| Chamado por | `/players`, `/transfers`, `TransferExportService` |
-| Depende de | HttpClient, Options, ILogger |
-| Integrações | API-Football |
-| Acoplamento | **ALTO** |
-| Risco | Quota, parse frágil, chave em falta |
+| Responsabilidade | Fonte API-Football |
+| Acoplamento | **ALTO** (uma das quatro) |
 
 ---
 
@@ -104,7 +111,7 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 | Campo | Valor |
 |---|---|
 | Responsabilidade | Única UI |
-| Acoplamento | **MÉDIO** (só 2 endpoints) |
+| Acoplamento | **MÉDIO** (GET `/providers` + 2 POSTs) |
 | Risco | teamId default `50` (City); sem confirmação de changeset |
 
 ---

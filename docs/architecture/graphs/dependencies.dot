@@ -1,0 +1,39 @@
+digraph dependencies {
+  rankdir=LR;
+  labelloc=t;
+  label="Dependências de projeto e pacotes declarados";
+  node [shape=box, style=rounded];
+
+  subgraph cluster_apps {
+    label="Aplicações";
+    api [label="FmMarketUpdater.Api"];
+    ui [label="frontend (npm)"];
+  }
+
+  subgraph cluster_lib {
+    label="Library";
+    core [label="FmMarketUpdater.Core"];
+  }
+
+  subgraph cluster_test {
+    label="Testes";
+    tests [label="FmMarketUpdater.Core.Tests"];
+  }
+
+  ui -> api [label="HTTP runtime"];
+  api -> core [label="ProjectReference"];
+  tests -> core [label="ProjectReference"];
+
+  api -> swagger [label="NuGet"];
+  api -> openapi [label="NuGet"];
+  swagger [label="Swashbuckle 6.6.2", shape=note];
+  openapi [label="OpenApi 8.0.11", shape=note];
+
+  core -> efsqlite [label="NuGet"];
+  core -> http [label="NuGet"];
+  efsqlite [label="EF Core SQLite 8.0.11", shape=note];
+  http [label="Extensions.Http 8.0.1", shape=note];
+
+  ui -> react [label="npm"];
+  react [label="react 18 + vite 5", shape=note];
+}

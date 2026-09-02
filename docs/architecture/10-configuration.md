@@ -4,8 +4,8 @@
 
 | Ficheiro | Papel |
 |---|---|
-| `src/FmMarketUpdater.Api/appsettings.json` | Logging, `AllowedHosts=*`, `ApiFootball:BaseUrl`, `ApiFootball:ApiKey` vazio |
-| `src/FmMarketUpdater.Api/appsettings.Development.json` | Só `ApiFootball:ApiKey` vazio |
+| `src/FmMarketUpdater.Api/appsettings.json` | Logging, `AllowedHosts=*`, secções ApiFootball / Sportmonks / ISports / Transfermarkt |
+| `src/FmMarketUpdater.Api/appsettings.Development.json` | Chaves vazias + `Transfermarkt:Enabled=false` |
 | `src/FmMarketUpdater.Api/Properties/launchSettings.json` | URLs 5107 / 7139, `ASPNETCORE_ENVIRONMENT=Development` |
 | `frontend/vite.config.js` | porta 5173 + proxy |
 | `frontend/package.json` | scripts `dev` / `build` / `preview` |
@@ -17,9 +17,11 @@ Não há `appsettings.Production.json`, user-secrets no repo, feature flags, nem
 
 | Variável | Uso | Confiança |
 |---|---|---|
-| `ApiFootball__ApiKey` | Citada em `EnsureConfigured` como alternativa BYOK; ASP.NET bind padrão `__` | PROVÁVEL (convenção + mensagem; nenhum `GetEnvironmentVariable` explícito) |
+| `ApiFootball__ApiKey` | BYOK API-Football | PROVÁVEL (convenção Options) |
+| `Sportmonks__ApiToken` | BYOK Sportmonks Free | PROVÁVEL |
+| `ISports__ApiKey` | BYOK iSports trial | PROVÁVEL |
+| `Transfermarkt__Enabled` / `Transfermarkt__BaseUrl` | Liga o wrapper REST | CONFIRMADA Options |
 | `ASPNETCORE_ENVIRONMENT` | launchSettings Development | CONFIRMADA |
-| `ApiFootball:ApiKey` / secção Options | `IOptions<ApiFootballOptions>` + `GetSection.Get<>` no HttpClient factory | CONFIRMADA |
 
 `SpecialFolder.LocalApplicationData` define o path do SQLite — não é env var, é pasta do OS.
 
@@ -29,7 +31,7 @@ Registo em `ServiceCollectionExtensions.AddFmMarketUpdater`. Ver tabela Interfac
 
 `ApiFootballOptions.SectionName = "ApiFootball"`.
 
-HttpClient factory **e** `SendWithRetryAsync` podem ambos aplicar o header da chave (defesa em profundidade). CONFIRMADO L37–45 DI e L99–103 provider.
+HttpClient factory aplica BaseUrl e, na API-Football, o header da chave. Tokens Sportmonks/iSports vão na query por pedido (não no DefaultRequestHeaders), para o log de 429 poder cortar a query.
 
 ## Carga dinâmica (não aparece no grafo estático de tipos)
 
@@ -47,9 +49,9 @@ IDs podem ser number ou string (`TryReadId`). Nomes das propriedades **são** as
 
 Decisão short vs long em runtime pelo valor numérico. Config implícita = constante Fermat.
 
-### 4. EnsureCreated
+### 4. Ensure + migração de identidades
 
-Schema SQLite criado em runtime se o ficheiro/tabela não existe. Sem versionamento.
+`PlayerIdentitySchema.Ensure`: `EnsureCreated` e, se a tabela antiga tiver `ApiFootballPlayerId`, SQL one-shot para PK composta.
 
 ## O que **não** foi encontrado
 

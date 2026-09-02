@@ -1,0 +1,83 @@
+digraph components {
+  rankdir=TB;
+  labelloc=t;
+  label="Componentes Core + host (implementação real)";
+  node [shape=box, style=rounded];
+
+  subgraph cluster_host {
+    label="Api";
+    program [label="Program.cs\nMinimal APIs"];
+  }
+
+  subgraph cluster_app {
+    label="Application";
+    tes [label="TransferExportService"];
+    router [label="FootballDataRouter"];
+    scorer [label="MatchScorer"];
+    norm [label="NameNormalizer"];
+    binder [label="PlayerIdentityBinder"];
+  }
+
+  subgraph cluster_domain {
+    label="Domain";
+    fmid [label="FmId"];
+    models [label="Models / ClubChange"];
+    consts [label="FmEditorConstants"];
+  }
+
+  subgraph cluster_infra {
+    label="Infrastructure";
+    catalog [label="JsonNameMapCatalog"];
+    http [label="ResilientHttp"];
+    apif [label="ApiFootballProvider"];
+    sm [label="SportmonksProvider"];
+    is [label="ISportsProvider"];
+    tm [label="TransfermarktProvider"];
+    xml [label="EditorXmlExporter"];
+    store [label="SqlitePlayerIdentityStore"];
+  }
+
+  di [label="ServiceCollectionExtensions", shape=hexagon];
+
+  program -> tes;
+  program -> router;
+  program -> catalog;
+  program -> store;
+  program -> xml;
+  program -> norm;
+  program -> binder;
+
+  tes -> router;
+  tes -> catalog;
+  tes -> store;
+  tes -> xml;
+  tes -> scorer;
+  tes -> fmid;
+
+  router -> apif;
+  router -> sm;
+  router -> is;
+  router -> tm;
+  apif -> http;
+  sm -> http;
+  is -> http;
+  tm -> http;
+
+  catalog -> norm;
+  catalog -> fmid;
+  scorer -> norm [style=dashed, label="ScoreNames unused"];
+  xml -> consts;
+  xml -> models;
+  store -> models;
+
+  di -> catalog;
+  di -> apif;
+  di -> sm;
+  di -> is;
+  di -> tm;
+  di -> xml;
+  di -> store;
+  di -> tes;
+  di -> router;
+  di -> scorer;
+}

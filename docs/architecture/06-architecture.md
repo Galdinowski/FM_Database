@@ -60,7 +60,8 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 | Abstração | Impl atual | Segunda impl? |
 |---|---|---|
 | `IClubCatalog` / `INationCatalog` / `ICompetitionCatalog` | `JsonNameMapCatalog` | Não |
-| `IFootballDataProvider` | `ApiFootballProvider` | Não |
+| `IFootballDataProvider` | `ApiFootballProvider`, `SportmonksProvider`, `ISportsProvider`, `TransfermarktProvider` | Sim (4) |
+| `IFootballDataRouter` | `FootballDataRouter` | Não |
 | `IEditorXmlExporter` | `EditorXmlExporter` | Não |
 | `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Não |
 | `ITransferExportService` | `TransferExportService` | Não |
@@ -73,7 +74,7 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 | Porta | Adapter | Direção |
 |---|---|---|
 | Catálogo FM | `JsonNameMapCatalog` | inbound dados estáticos |
-| Mercado | `ApiFootballProvider` | outbound REST |
+| Mercado | 4× `IFootballDataProvider` + router | outbound REST |
 | Persistência identidades | `SqlitePlayerIdentityStore` | outbound SQLite |
 | Pack editor | `EditorXmlExporter` | outbound XML (ficheiro lógico) |
 
@@ -85,10 +86,7 @@ O PGE/FM26 **não** é chamado pela app. O utilizador é o adapter humano.
 |---|---|---|
 | `JsonNameMapCatalog` usa `NameNormalizer` | Infra → Application concreto | CONFIRMADA |
 | `Program.cs` filtra catálogo com `NameNormalizer` | Host contém regra de matching textual | CONFIRMADA |
-| Três interfaces, uma classe | Acoplamento de implementação | CONFIRMADA |
-| `MatchScorer` e `ScoreNames` fora do fluxo | Abstração morta / incompleta | CONFIRMADA |
-| `ICompetitionCatalog` registado sem consumidor | Porta órfã | CONFIRMADA |
-| Plano fala em `ITransferProvider` / `IFmCatalog` / `IPlayerMatchStore` | Nomes do plano ≠ código | CONFLITO DOC |
+| Plano fala em `ITransferProvider` | Código usa `IFootballDataProvider` + router | CONFLITO DOC (nomes) |
 
 ## Dependências invertidas?
 
@@ -103,9 +101,10 @@ Exceção: `NameNormalizer` está em Application e é usado por Infrastructure �
 | 3× `JsonNameMapCatalog` | ~90k clubes + nações + competições em RAM | CRÍTICO memória/startup |
 | `EditorXmlExporter` | stateless (usa `Random.Shared`) | baixo |
 | `MatchScorer` | pesos `init` | baixo |
-| `ApiFootballProvider` | `SemaphoreSlim(3)` + HttpClient | concorrência HTTP |
+| `ApiFootballProvider` / Sportmonks / iSports / Transfermarkt | `SemaphoreSlim` via ResilientHttp + HttpClient | concorrência HTTP |
 
-`AppDbContext` / store / `TransferExportService` são **Scoped**.
+`AppDbContext` / store / `TransferExportService` / `FootballDataRouter` são **Scoped**.
+Typed clients + `IFootballDataProvider` são **Transient**.
 
 ## Estilo de API
 

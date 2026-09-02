@@ -40,7 +40,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 |---|---|
 | Tipo | Módulo de aplicação |
 | Tecnologia | C# interfaces + serviços |
-| Responsabilidade | Contratos, export de transfers, scoring, normalização de nomes |
+| Responsabilidade | Contratos, router de fontes, export de transfers, scoring, normalização, binder de identidade |
 | Localização | `src/FmMarketUpdater.Core/Application/` |
 | Dependências | Domain |
 | Dependentes | Api, Infrastructure (implementa contratos; `JsonNameMapCatalog` usa `NameNormalizer`), Tests, composition root |
@@ -62,16 +62,61 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 
 ---
 
+## Infrastructure.Http
+
+| Campo | Valor |
+|---|---|
+| Tipo | Helper HTTP/JSON |
+| Tecnologia | `HttpClient`, `System.Text.Json` |
+| Responsabilidade | Retry 429/5xx, semáforo, parse flexível de JSON |
+| Localização | `Infrastructure/Http/` |
+| Dependentes | Quatro providers |
+
+---
+
 ## Infrastructure.ApiFootball
 
 | Campo | Valor |
 |---|---|
 | Tipo | Adapter HTTP |
-| Tecnologia | `HttpClient`, `System.Text.Json`, `IOptions`, `ILogger` |
-| Responsabilidade | BYOK, parse de teams/players/transfers, paginação de plantel, retry 429/5xx, gate de concorrência (3) |
+| Tecnologia | `HttpClient`, `ResilientHttp`, `IOptions`, `ILogger` |
+| Responsabilidade | Plano free API-Football: teams/players/transfers |
 | Localização | `Infrastructure/ApiFootball/ApiFootballProvider.cs` |
-| Dependências | Application (`IFootballDataProvider`); Domain (DTOs externos); Options `ApiFootball` |
-| Dependentes | Api (`/players`, `/transfers`); `TransferExportService` |
+| Dependências | Application (`IFootballDataProvider`); Domain |
+| Dependentes | `FootballDataRouter` |
+
+---
+
+## Infrastructure.Sportmonks
+
+| Campo | Valor |
+|---|---|
+| Tipo | Adapter HTTP |
+| Responsabilidade | Plano Free (2 ligas): search, squad, transfers paginados |
+| Localização | `Infrastructure/Sportmonks/` |
+| Dependentes | `FootballDataRouter` |
+
+---
+
+## Infrastructure.ISports
+
+| Campo | Valor |
+|---|---|
+| Tipo | Adapter HTTP |
+| Responsabilidade | Trial Live Data: search, plantel, dump `/transfer` cacheado |
+| Localização | `Infrastructure/ISports/` |
+| Dependentes | `FootballDataRouter` |
+
+---
+
+## Infrastructure.Transfermarkt
+
+| Campo | Valor |
+|---|---|
+| Tipo | Adapter HTTP (wrapper comunitário) |
+| Responsabilidade | REST felipeall; `Enabled=false` por omissão; sem scrape HTML |
+| Localização | `Infrastructure/Transfermarkt/` |
+| Dependentes | `FootballDataRouter` |
 
 ---
 
@@ -97,7 +142,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 | Responsabilidade | Upsert/leitura de `PlayerIdentity` |
 | Localização | `Infrastructure/Persistence/SqliteStore.cs` |
 | Dependências | Application (`IPlayerIdentityStore`); Domain (`PlayerIdentity`) |
-| Dependentes | Api `/identities`; `TransferExportService` |
+| Dependentes | Api `/identities`; `TransferExportService`; `PlayerIdentitySchema` no startup |
 
 ---
 
@@ -127,7 +172,7 @@ A composition root **vive na library**, não na Api. Isso faz `Core` conhecer to
 | Dependências | API via `fetch` + proxy Vite |
 | Dependentes | Utilizador |
 
-Usa apenas `POST /export/from-transfers` e `POST /identities`. As restantes rotas existem na API mas **não** na UI. CONFIRMADO.
+Usa `GET /providers`, `POST /export/from-transfers` e `POST /identities`. As restantes rotas existem na API mas **não** na UI (exceto o seletor que lê `/providers`). CONFIRMADO.
 
 ---
 
@@ -137,7 +182,7 @@ Usa apenas `POST /export/from-transfers` e `POST /identities`. As restantes rota
 |---|---|
 | Tipo | Testes unitários / dados reais de mapping |
 | Tecnologia | xUnit |
-| Responsabilidade | Fermat IDs City/PSG, normalizer, resolve de clubes, shape do XML |
+| Responsabilidade | FmId, names, clubes, XML, parsers de providers, router, binder |
 | Localização | `tests/FmMarketUpdater.Core.Tests/` |
 | Dependências | Core |
 | Dependentes | Nenhum |

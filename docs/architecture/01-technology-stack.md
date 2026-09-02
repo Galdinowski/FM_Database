@@ -61,7 +61,7 @@ Arquivo: /FmMarketUpdater.slnx
 
 Não há MediatR, AutoMapper, Polly, Serilog, Hangfire, SignalR, Identity, Redis.
 
-Retry/429 é **código próprio** em `ApiFootballProvider.SendWithRetryAsync`.
+Retry/429 é **código próprio** em `ResilientHttp` (partilhado pelos quatro providers). Sem Polly.
 
 ## Infraestrutura e serviços externos
 
@@ -71,7 +71,8 @@ Retry/429 é **código próprio** em `ApiFootballProvider.SendWithRetryAsync`.
 | CI/CD (.github, Azure Pipelines, etc.) | Não |
 | IaC | Não |
 | Cloud host | Não (app local) |
-| API-Football | Sim (HTTPS) |
+| API-Football / Sportmonks / iSports | Sim (HTTPS, BYOK) |
+| Transfermarkt wrapper | Opcional (`Enabled`) |
 | Auth provider | Não |
 
 ## Ferramentas de desenvolvimento

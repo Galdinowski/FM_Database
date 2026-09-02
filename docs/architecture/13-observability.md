@@ -5,14 +5,14 @@
 | O quê | Onde | Confiança |
 |---|---|---|
 | Config níveis | `appsettings.json` Default=Information, Microsoft.AspNetCore=Warning | CONFIRMADA |
-| Único log de aplicação | `ApiFootballProvider.SendWithRetryAsync` `LogWarning` em 429 | CONFIRMADA L111 |
-| ILogger injetado | só `ApiFootballProvider` | CONFIRMADA |
+| Único log de aplicação | `ResilientHttp` `LogWarning` em 429 e 5xx (`{Provider}`, `{Path}` **sem query**) | CONFIRMADA |
+| ILogger injetado | quatro providers (via ResilientHttp) | CONFIRMADA |
 
 Não há Serilog, Application Insights, OpenTelemetry, Sentry, métricas Prometheus, audit trail.
 
 Eventos do plano (`SYNC_STARTED`, `PROVIDER_REQUEST`, `PLAYER_MATCHED`, `CHANGE_CREATED`, `EXPORT_COMPLETED`) **não existem**. CONFLITO DOC.
 
-O `LogWarning` inclui `{Path}` relativo (ex. `transfers?team=50`) — sem a API key no template. CONFIRMADO.
+O `LogWarning` usa `FootballJson.PathWithoutQuery` — sem token na query. CONFIRMADO.
 
 ## Tracing / metrics / telemetry
 
@@ -37,8 +37,10 @@ EditorXmlExporter                → ArgumentException lista vazia
                                  → InvalidOperationException from==to → middleware 400
 
 ApiFootballProvider.EnsureConfigured → InvalidOperationException → 400
-ThrowIfApiError                  → InvalidOperationException → 400
-EnsureSuccessStatusCode          → HttpRequestException → 500 (não tratado)
+Sportmonks / iSports / Transfermarkt idem
+ResilientHttp status ≠ 2xx     → InvalidOperationException → 400
+ThrowIfApiError / envelope iSports → InvalidOperationException → 400
+EnsureSuccessStatusCode após retries → HttpRequestException → 500 (não tratado)
 
 Sqlite / EF                      → exceções EF → 500
 

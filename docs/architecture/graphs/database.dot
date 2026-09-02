@@ -1,0 +1,27 @@
+digraph database {
+  rankdir=TB;
+  labelloc=t;
+  label="Dados: SQLite + JSON (não há SQL server)";
+  node [shape=box, style=rounded];
+
+  api [label="Program / endpoints"];
+  tes [label="TransferExportService"];
+  store [label="SqlitePlayerIdentityStore"];
+  ctx [label="AppDbContext"];
+  table [label="player_identities\nPK Source + ExternalPlayerId", shape=cylinder];
+  catalog [label="JsonNameMapCatalog"];
+  club [label="club.json (~90764)", shape=cylinder];
+  nation [label="nation.json (226)", shape=cylinder];
+  comp [label="competition.json (1825)", shape=cylinder];
+
+  api -> store [label="GET/POST /identities"];
+  tes -> store [label="GetAsync(source, id)"];
+  store -> ctx;
+  ctx -> table;
+
+  tes -> catalog [label="Resolve club names"];
+  api -> catalog [label="/clubs /nations /health"];
+  catalog -> club;
+  catalog -> nation;
+  catalog -> comp [style=dashed, label="loaded unused"];
+}

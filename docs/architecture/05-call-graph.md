@@ -9,7 +9,7 @@ Minimal API (Program.cs)
   ↓
 Serviço de aplicação ou adapter direto
   ↓
-HTTP externo / JSON em RAM / SQLite
+Router de fontes → HTTP externo / JSON em RAM / SQLite
 ```
 
 Não há controllers MVC, MediatR, jobs, workers, filas, webhooks inbound, nem ecrãs além de `App.jsx`.
@@ -18,87 +18,49 @@ Não há controllers MVC, MediatR, jobs, workers, filas, webhooks inbound, nem e
 
 ## Entry points
 
-| Entrada | Ficheiro | Linha | Confiança |
-|---|---|---|---|
-| API process | `src/FmMarketUpdater.Api/Program.cs` | 1–153 (`app.Run`) | CONFIRMADA |
-| React | `frontend/src/main.jsx` | 6–9 | CONFIRMADA |
-| Testes | `tests/.../CatalogAndXmlTests.cs` | xUnit facts | CONFIRMADA |
+| Entrada | Ficheiro | Confiança |
+|---|---|---|
+| API process | `src/FmMarketUpdater.Api/Program.cs` | CONFIRMADA |
+| React | `frontend/src/main.jsx` | CONFIRMADA |
+| Testes | `CatalogAndXmlTests.cs`, `ProviderParserTests.cs` | CONFIRMADA |
 
-Startup da API (antes das rotas):
+Startup: `AddFmMarketUpdater` → `PlayerIdentitySchema.Ensure` (EnsureCreated + migração PK) → Swagger/CORS → Map*.
 
-```text
-WebApplication.CreateBuilder
-  → AddEndpointsApiExplorer / AddSwaggerGen / AddCors / AddFmMarketUpdater
-  → Build
-  → AppDbContext.Database.EnsureCreated
-  → UseSwagger / UseSwaggerUI / UseCors
-  → middleware InvalidOperationException
-  → Map*
-  → Run
-```
-
-`AddFmMarketUpdater` (L14–48 de `ServiceCollectionExtensions.cs`):
-
-```text
-JsonNameMapCatalog.ResolveMappingDirectory
-  → new JsonNameMapCatalog(club|nation|competition)
-  → AddSingleton catálogos + EditorXmlExporter + MatchScorer
-  → Configure ApiFootballOptions
-  → Directory.CreateDirectory(%LOCALAPPDATA%/FmMarketUpdater)
-  → AddDbContext SQLite
-  → AddScoped store + TransferExportService
-  → AddHttpClient<IFootballDataProvider, ApiFootballProvider>
-```
+`AddFmMarketUpdater`: catálogos JSON, Options das 4 fontes, SQLite, HttpClient tipado por provider, `IFootballDataProvider`×4, `FootballDataRouter`.
 
 ---
 
 ## Endpoints HTTP
 
-| Método | Path | Handler | Deps injetadas | Linha |
-|---|---|---|---|---|
-| GET | `/health` | lambda | `IClubCatalog`, `INationCatalog` | 44–49 |
-| GET | `/clubs` | lambda | `IClubCatalog` | 51–63 |
-| GET | `/nations` | lambda | `INationCatalog` | 65–78 |
-| GET | `/players` | lambda | `IFootballDataProvider` | 80–87 |
-| GET | `/transfers` | lambda | `IFootballDataProvider` | 89–96 |
-| GET | `/identities` | lambda | `IPlayerIdentityStore` | 98–99 |
-| POST | `/identities` | lambda | `IPlayerIdentityStore` | 101–105 |
-| POST | `/export/xml` | lambda | `IEditorXmlExporter` | 107–115 |
-| POST | `/export/from-transfers` | lambda | `ITransferExportService` | 117–151 |
-
-Não há autorização por rota. Não há versionamento `/api/v1`.
+| Método | Path | Deps |
+|---|---|---|
+| GET | `/health` | catalogs + router |
+| GET | `/providers` | router |
+| GET | `/clubs` | IClubCatalog |
+| GET | `/nations` | INationCatalog |
+| GET | `/teams` | router → SearchTeamsAsync |
+| GET | `/players` | router |
+| GET | `/transfers` | router |
+| GET / POST | `/identities` | store; POST usa `PlayerIdentityBinder` |
+| POST | `/export/xml` | IEditorXmlExporter |
+| POST | `/export/from-transfers` | ITransferExportService (`source`, `teamId`/`playerId` string ou número) |
 
 ---
 
 ## Fluxo A — Revisão na UI (principal)
 
 ```text
-ReviewPage.load()                          frontend/src/App.jsx:39
-  → api("POST /export/from-transfers")     App.jsx:45
-      → Program lambda                     Program.cs:117
-          → BuildFromPlayerTransfersAsync  se request.PlayerId
-          → BuildFromTeamTransfersAsync    se request.TeamId
-          → 400 se nenhum
-              → TransferExportService.BuildAsync   TransferExportService.cs:37
-                  → IFootballDataProvider.GetTransfersByTeamAsync | GetTransfersByPlayerAsync
-                      → ApiFootballProvider.GetAsync
-                          → EnsureConfigured
-                          → _gate.WaitAsync (max 3)
-                          → SendWithRetryAsync (até 3 tentativas)
-                          → ParseTransfers
-                  → para cada ExternalTransfer:
-                      IClubCatalog.Resolve(From.Name)
-                      IClubCatalog.Resolve(To.Name)
-                      IPlayerIdentityStore.GetByApiIdAsync
-                      se identity null:
-                          PlayerMatchResult(NoMatch, score 0)
-                      senão:
-                          MatchScorer.ScoreKnownIdentity → ReviewRequired, score 100
-                      se identity + from + to + from≠to:
-                          ClubChange + lista changes
-                  → se changes.Count>0:
-                      EditorXmlExporter.ExportClubChanges
-                  → TransferExportResult
+ReviewPage.load()
+  → POST /export/from-transfers { source, teamId | playerId }
+      → TransferExportService.BuildAsync
+          → FootballDataRouter.Resolve(source)
+          → GetTransfersByTeamAsync | GetTransfersByPlayerAsync
+          → por transfer:
+              IClubCatalog.Resolve(From/To.Name)
+              IPlayerIdentityStore.GetAsync(source, playerExternalId)
+              MatchScorer.ScoreKnownIdentity se houver identity
+              ClubChange se identity + from + to + from≠to
+          → EditorXmlExporter se changes.Count>0
 ```
 
 **CONFIRMADO.**
@@ -108,136 +70,49 @@ ReviewPage.load()                          frontend/src/App.jsx:39
 ## Fluxo B — Vincular identidade
 
 ```text
-ReviewPage.linkIdentity(apiId, name)       App.jsx:55
-  → POST /identities { apiFootballPlayerId, fmPlayerShortId, displayName }
-      → SqlitePlayerIdentityStore.UpsertAsync   SqliteStore.cs:57
-          → AppDbContext.Identities.FindAsync / Add / SaveChangesAsync
-  → ReviewPage.load() novamente
+POST /identities { source, externalPlayerId, fmPlayerShortId }
+  (alias legado: apiFootballPlayerId → source api-football)
+  → PlayerIdentityBinder.Bind
+  → SqlitePlayerIdentityStore.UpsertAsync
 ```
 
 ---
 
 ## Fluxo C — Gerar XML na UI
 
-```text
-XmlPage.generate()                         App.jsx:126
-  → POST /export/from-transfers { teamId }
-      → mesmo Fluxo A
-  → XmlPage.download()                     App.jsx:139
-      → Blob application/xml → fm26-transfers.xml
-```
+Igual ao Fluxo A + download Blob.
 
 ---
 
-## Fluxo D — Export XML direto (sem API-Football)
+## Fluxo D — Export XML direto (sem provider)
 
-```text
-POST /export/xml { changes: [{ fmPlayerId, fromClubId, toClubId }] }
-  → FmId.FromRaw em cada id
-  → EditorXmlExporter.ExportClubChanges
-  → Results.Text(xml, application/xml)
-```
-
-Usado por `FmMarketUpdater.Api.http`. UI não chama. CONFIRMADO.
+`POST /export/xml` → `FmId.FromRaw` → `EditorXmlExporter`.
 
 ---
 
-## Fluxo E — Consultas de apoio (API só)
+## Fluxo G — Providers HTTP
 
-```text
-GET /clubs?q=
-  → IClubCatalog.Resolve(q) ou filtro Contains(NameNormalizer.Normalize)
-  → Take(50)
+Todos passam por `ResilientHttp` (429 Retry-After ou 2^(n+1)s; 5xx 400ms×tentativa; 3 tentativas; log sem query).
 
-GET /nations?q=
-  → análogo, Take(80)
+| Provider | Gate | Auth | Particularidade |
+|---|---|---|---|
+| ApiFootball | 3 | header `x-apisports-key` | plantel paginado 20×20 |
+| Sportmonks | 2 | query `api_token` | transfers: máx. `MaxTransferPages` (4) + filtro team in-memory |
+| ISports | 1 | query `api_key` | dump `/transfer` cache 6 min |
+| Transfermarkt | 1 | opcional `X-API-Key` | só se `Enabled`; REST wrapper |
 
-GET /players?search= | ?teamId=&season=
-  → SearchPlayersAsync | GetPlayersByTeamAsync
-      → GetPagedPlayersAsync (páginas de 20, máx. 20 páginas)
-
-GET /transfers?playerId= | ?teamId=
-  → GetTransfersByPlayerAsync | GetTransfersByTeamAsync
-
-GET /identities
-  → GetAllAsync
-```
-
----
-
-## Fluxo F — Resolução de clube (crítico)
-
-```text
-JsonNameMapCatalog.Resolve(name)           JsonNameMapCatalog.cs:45
-  → NameNormalizer.Normalize
-  → se nome não pede women: tenta chave "{name} men"
-  → senão: tenta "{name} women"
-  → lookup exact no dicionário
-  → senão fuzzy: overlap de tokens * 10 - |Δ tamanho|
-  → devolve se bestScore >= 20
-```
-
-Carregamento (ctor L14–39): cada propriedade JSON → `FmId.FromRaw` → índices `_byShortId` e `_byNormalizedName`. Empate de chave: prefere entidade `men` sobre `women`.
-
----
-
-## Fluxo G — Cliente API-Football
-
-```text
-ApiFootballProvider.GetAsync               L48
-  → EnsureConfigured (ApiKey vazia → InvalidOperationException)
-  → SendWithRetryAsync                     L92
-      → header x-apisports-key se em falta no HttpClient
-      → 429: Delay Retry-After ou 2^(attempt+1) s; LogWarning
-      → 5xx: Delay 400ms * attempt
-      → sucesso: EnsureSuccessStatusCode
-  → ThrowIfApiError (propriedade errors)
-  → parse response[]
-```
-
-Endpoints relativos (CONFIRMADOS):
-
-| Método C# | Path API-Football |
-|---|---|
-| `SearchTeamsAsync` | `teams?search=` |
-| `GetPlayersByTeamAsync` | `players?team=&season=&page=` |
-| `SearchPlayersAsync` | `players?search=` |
-| `GetTransfersByTeamAsync` | `transfers?team=` |
-| `GetTransfersByPlayerAsync` | `transfers?player=` |
-
-`SearchTeamsAsync` não tem rota ASP.NET. CONFIRMADO.
+`SearchTeamsAsync` tem rota `GET /teams`. CONFIRMADO.
 
 ---
 
 ## Fluxo H — XML PGE
 
-```text
-EditorXmlExporter.ExportClubChanges        EditorXmlExporter.cs:14
-  → rejeita lista vazia
-  → rejeita from==to
-  → por change: database_table_type=1, db_unique_id=Player.LongId,
-    property=1348695145, new_value Ttea/DBID = ToClub, odvl Ttea = FromClub
-  → rodapé EdBr/EdDt/version/rule_group_version/orvs/svvs
-  → db_random_id = Random.Shared.Next
-```
-
----
-
-## Telas
-
-| Ecrã | Estado React | Chamadas |
-|---|---|---|
-| `ReviewPage` | tab `review` | POST export + POST identities |
-| `XmlPage` | tab `xml` | POST export + download local |
-
-Não há router; tab em `useState`. `frontend/src/App.jsx` L15–28.
+Inalterado: property `1348695145`, orvs/svvs 2620, `Random.Shared` em `db_random_id`.
 
 ---
 
 ## Métodos sem call graph de produção
 
-- `MatchScorer.ScoreNames` — só existiria matching por nome; **zero chamadores** em `src/`.
-- `TransferExportService.BuildXml` — wrapper; API não usa.
-- `JsonNameMapCatalog.ResolveByShortId` — sem chamadores.
-
-Estes métodos **não** fazem parte do fluxo do utilizador atual.
+- `MatchScorer.ScoreNames`
+- `TransferExportService.BuildXml`
+- `JsonNameMapCatalog.ResolveByShortId`

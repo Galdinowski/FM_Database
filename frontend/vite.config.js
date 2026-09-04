@@ -14,7 +14,12 @@ export default defineConfig({
       "/players": "http://localhost:5107",
       "/transfers": "http://localhost:5107",
       "/identities": "http://localhost:5107",
-      "/export": "http://localhost:5107"
+      "/export": "http://localhost:5107",
+      "/matches": "http://localhost:5107",
+      "/sync": "http://localhost:5107",
+      "/catalog": "http://localhost:5107",
+      "/metrics": "http://localhost:5107",
+      "/paths": "http://localhost:5107"
     }
   }
 });

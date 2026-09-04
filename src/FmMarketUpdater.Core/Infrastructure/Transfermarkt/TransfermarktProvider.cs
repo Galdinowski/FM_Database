@@ -27,10 +27,14 @@ public sealed class TransfermarktProvider : IFootballDataProvider
     public TransfermarktProvider(
         HttpClient http,
         IOptions<TransfermarktOptions> options,
-        ILogger<TransfermarktProvider> logger)
+        ILogger<TransfermarktProvider> logger,
+        IHttpResponseCache? cache = null,
+        IHttpCacheContext? cacheContext = null,
+        HttpCachePolicy? policy = null,
+        IAppMetrics? metrics = null)
     {
         _options = options;
-        _http = new ResilientHttp(http, logger, DisplayName, 1);
+        _http = new ResilientHttp(http, logger, DisplayName, 1, cache, cacheContext, policy, metrics);
     }
 
     public string Source => FootballSources.Transfermarkt;

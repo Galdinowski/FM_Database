@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using FmMarketUpdater.Core.Application;
 using Microsoft.Extensions.Logging;
 
 namespace FmMarketUpdater.Core.Infrastructure.Http;
@@ -10,23 +11,55 @@ internal sealed class ResilientHttp
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate;
     private readonly string _providerName;
+    private readonly IHttpResponseCache? _cache;
+    private readonly IHttpCacheContext? _cacheContext;
+    private readonly HttpCachePolicy? _policy;
+    private readonly IAppMetrics? _metrics;
 
-    public ResilientHttp(HttpClient http, ILogger logger, string providerName, int maxConcurrency)
+    public ResilientHttp(
+        HttpClient http,
+        ILogger logger,
+        string providerName,
+        int maxConcurrency,
+        IHttpResponseCache? cache = null,
+        IHttpCacheContext? cacheContext = null,
+        HttpCachePolicy? policy = null,
+        IAppMetrics? metrics = null)
     {
         _http = http;
         _logger = logger;
         _providerName = providerName;
         _gate = new SemaphoreSlim(Math.Max(1, maxConcurrency));
+        _cache = cache;
+        _cacheContext = cacheContext;
+        _policy = policy;
+        _metrics = metrics;
     }
 
     public async Task<JsonDocument> GetJsonAsync(string relative, CancellationToken cancellationToken)
     {
+        var cacheKey = FootballJson.CacheKey(relative);
+        if (_cache is not null && _cacheContext is not { Bypass: true })
+        {
+            var hit = await _cache.GetAsync(_providerName, cacheKey, cancellationToken);
+            if (hit is not null)
+                return JsonDocument.Parse(hit);
+        }
+
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            _logger.LogInformation("{Event} provider={Provider} path={Path}", AppLog.ProviderRequest, _providerName, FootballJson.PathWithoutQuery(relative));
+            _metrics?.IncrementProviderRequest();
             using var response = await SendWithRetryAsync(relative, cancellationToken);
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (_cache is not null)
+            {
+                var ttl = _policy?.ForRelative(relative) ?? TimeSpan.FromHours(12);
+                await _cache.SetAsync(_providerName, cacheKey, body, ttl, cancellationToken);
+            }
+
+            return JsonDocument.Parse(body);
         }
         finally
         {
@@ -45,16 +78,18 @@ internal sealed class ResilientHttp
 
             if (last.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                var delay = last.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1));
-                _logger.LogWarning("{Provider} 429 on {Path}. Waiting {Delay}.", _providerName, path, delay);
+                _metrics?.IncrementRateLimit();
+                var delay = Jitter(last.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1)));
+                _logger.LogWarning("{Event} {Provider} 429 on {Path}. Waiting {Delay}.", AppLog.Error, _providerName, path, delay);
                 await Task.Delay(delay, cancellationToken);
                 continue;
             }
 
             if ((int)last.StatusCode >= 500)
             {
-                _logger.LogWarning("{Provider} {Status} on {Path}. Retry {Attempt}.", _providerName, (int)last.StatusCode, path, attempt + 1);
-                await Task.Delay(TimeSpan.FromMilliseconds(400 * (attempt + 1)), cancellationToken);
+                var delay = Jitter(TimeSpan.FromMilliseconds(400 * (attempt + 1)));
+                _logger.LogWarning("{Event} {Provider} {Status} on {Path}. Retry {Attempt}.", AppLog.Error, _providerName, (int)last.StatusCode, path, attempt + 1);
+                await Task.Delay(delay, cancellationToken);
                 continue;
             }
 
@@ -70,6 +105,12 @@ internal sealed class ResilientHttp
 
         last!.EnsureSuccessStatusCode();
         return last;
+    }
+
+    private static TimeSpan Jitter(TimeSpan delay)
+    {
+        var extra = Random.Shared.Next(50, 250);
+        return delay + TimeSpan.FromMilliseconds(extra);
     }
 
     private static string TrimBody(string body)

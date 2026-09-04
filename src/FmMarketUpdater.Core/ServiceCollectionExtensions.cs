@@ -5,6 +5,8 @@ using FmMarketUpdater.Core.Infrastructure.ISports;
 using FmMarketUpdater.Core.Infrastructure.Mapping;
 using FmMarketUpdater.Core.Infrastructure.Persistence;
 using FmMarketUpdater.Core.Infrastructure.Sportmonks;
+using FmMarketUpdater.Core.Infrastructure.Http;
+using FmMarketUpdater.Core.Infrastructure.Paths;
 using FmMarketUpdater.Core.Infrastructure.Transfermarkt;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -26,19 +28,38 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<INationCatalog>(nations);
         services.AddSingleton<ICompetitionCatalog>(competitions);
         services.AddSingleton<IEditorXmlExporter, EditorXmlExporter>();
-        services.AddSingleton<MatchScorer>();
+        services.Configure<MatchingOptions>(configuration.GetSection(MatchingOptions.SectionName));
+        services.Configure<HttpCacheOptions>(configuration.GetSection(HttpCacheOptions.SectionName));
+        services.AddSingleton(sp => MatchScorer.FromOptions(sp.GetRequiredService<IOptions<MatchingOptions>>().Value));
+        services.AddSingleton(sp => new HttpCachePolicy(sp.GetRequiredService<IOptions<HttpCacheOptions>>().Value));
+        services.AddSingleton<IAppMetrics, MemoryAppMetrics>();
+        services.AddSingleton<IEditorPathLocator, EditorDataPathLocator>();
+        services.AddSingleton<IChangeSetValidator, ChangeSetValidator>();
         services.Configure<ApiFootballOptions>(configuration.GetSection(ApiFootballOptions.SectionName));
         services.Configure<SportmonksOptions>(configuration.GetSection(SportmonksOptions.SectionName));
         services.Configure<ISportsOptions>(configuration.GetSection(ISportsOptions.SectionName));
         services.Configure<TransfermarktOptions>(configuration.GetSection(TransfermarktOptions.SectionName));
 
-        var dbPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "FmMarketUpdater",
-            "app.db");
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        var dbPath = configuration["Sqlite:DataSource"];
+        if (string.IsNullOrWhiteSpace(dbPath))
+        {
+            dbPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "FmMarketUpdater",
+                "app.db");
+        }
+
+        var directory = Path.GetDirectoryName(dbPath);
+        if (!string.IsNullOrWhiteSpace(directory))
+            Directory.CreateDirectory(directory);
         services.AddDbContext<AppDbContext>(options => options.UseSqlite($"Data Source={dbPath}"));
         services.AddScoped<IPlayerIdentityStore, SqlitePlayerIdentityStore>();
+        services.AddScoped<IFmPlayerCatalog, SqliteFmPlayerCatalog>();
+        services.AddScoped<IPlayerMatchStore, SqlitePlayerMatchStore>();
+        services.AddScoped<IHttpResponseCache, SqliteHttpCache>();
+        services.AddScoped<ISyncCursorStore, SqliteSyncCursorStore>();
+        services.AddScoped<IHttpCacheContext, HttpCacheContext>();
+        services.AddScoped<IPlayerMatchService, PlayerMatchService>();
         services.AddScoped<ITransferExportService, TransferExportService>();
         services.AddScoped<IFootballDataRouter, FootballDataRouter>();
 

@@ -27,10 +27,14 @@ public sealed class ISportsProvider : IFootballDataProvider
     public ISportsProvider(
         HttpClient http,
         IOptions<ISportsOptions> options,
-        ILogger<ISportsProvider> logger)
+        ILogger<ISportsProvider> logger,
+        IHttpResponseCache? cache = null,
+        IHttpCacheContext? cacheContext = null,
+        HttpCachePolicy? policy = null,
+        IAppMetrics? metrics = null)
     {
         _options = options;
-        _http = new ResilientHttp(http, logger, DisplayName, 1);
+        _http = new ResilientHttp(http, logger, DisplayName, 1, cache, cacheContext, policy, metrics);
     }
 
     public string Source => FootballSources.ISports;

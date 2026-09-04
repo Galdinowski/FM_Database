@@ -22,10 +22,14 @@ public sealed class ApiFootballProvider : IFootballDataProvider
     public ApiFootballProvider(
         HttpClient http,
         IOptions<ApiFootballOptions> options,
-        ILogger<ApiFootballProvider> logger)
+        ILogger<ApiFootballProvider> logger,
+        IHttpResponseCache? cache = null,
+        IHttpCacheContext? cacheContext = null,
+        HttpCachePolicy? policy = null,
+        IAppMetrics? metrics = null)
     {
         _options = options;
-        _http = new ResilientHttp(http, logger, DisplayName, 3);
+        _http = new ResilientHttp(http, logger, DisplayName, 3, cache, cacheContext, policy, metrics);
     }
 
     public string Source => FootballSources.ApiFootball;

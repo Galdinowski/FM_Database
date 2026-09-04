@@ -1,90 +1,120 @@
 using FmMarketUpdater.Core.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace FmMarketUpdater.Core.Application;
 
 public sealed class TransferExportService : ITransferExportService
 {
-    private readonly IFootballDataRouter _router;
-    private readonly IClubCatalog _clubs;
-    private readonly IPlayerIdentityStore _identities;
+    private readonly IPlayerMatchService _matches;
+    private readonly IPlayerMatchStore _store;
+    private readonly IChangeSetValidator _validator;
     private readonly IEditorXmlExporter _exporter;
-    private readonly MatchScorer _scorer;
+    private readonly IAppMetrics _metrics;
+    private readonly ILogger<TransferExportService> _logger;
 
     public TransferExportService(
-        IFootballDataRouter router,
-        IClubCatalog clubs,
-        IPlayerIdentityStore identities,
+        IPlayerMatchService matches,
+        IPlayerMatchStore store,
+        IChangeSetValidator validator,
         IEditorXmlExporter exporter,
-        MatchScorer scorer)
+        IAppMetrics metrics,
+        ILogger<TransferExportService> logger)
     {
-        _router = router;
-        _clubs = clubs;
-        _identities = identities;
+        _matches = matches;
+        _store = store;
+        _validator = validator;
         _exporter = exporter;
-        _scorer = scorer;
+        _metrics = metrics;
+        _logger = logger;
     }
 
-    public Task<TransferExportResult> BuildFromTeamTransfersAsync(
+    public async Task<TransferExportResult> BuildFromTeamTransfersAsync(
         string? source,
         string teamId,
-        CancellationToken cancellationToken) =>
-        BuildAsync(source, provider => provider.GetTransfersByTeamAsync(teamId, cancellationToken), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var synced = await _matches.SyncTeamAsync(source, teamId, force: false, cancellationToken);
+        return Export(synced);
+    }
 
-    public Task<TransferExportResult> BuildFromPlayerTransfersAsync(
+    public async Task<TransferExportResult> BuildFromPlayerTransfersAsync(
         string? source,
         string playerId,
-        CancellationToken cancellationToken) =>
-        BuildAsync(source, provider => provider.GetTransfersByPlayerAsync(playerId, cancellationToken), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var synced = await _matches.SyncPlayerAsync(source, playerId, force: false, cancellationToken);
+        return Export(synced);
+    }
+
+    public async Task<TransferExportResult> ExportConfirmedAsync(
+        string? source,
+        string? scopeKind,
+        string? scopeId,
+        CancellationToken cancellationToken)
+    {
+        var matches = await _store.QueryAsync(source, MatchStatus.Confirmed, scopeKind, scopeId, cancellationToken);
+        return Export(matches);
+    }
 
     public string BuildXml(IReadOnlyList<ClubChange> changes) =>
         _exporter.ExportClubChanges(changes, DateTimeOffset.Now);
 
-    private async Task<TransferExportResult> BuildAsync(
-        string? source,
-        Func<IFootballDataProvider, Task<IReadOnlyList<ExternalTransfer>>> load,
-        CancellationToken cancellationToken)
+    private TransferExportResult Export(IReadOnlyList<PlayerMatch> matches)
     {
-        var provider = _router.Resolve(source);
-        var transfers = await load(provider);
-        var items = new List<TransferExportItem>(transfers.Count);
-        var changes = new List<ClubChange>();
+        var validation = _validator.Validate(matches);
+        var exportable = validation.Changes
+            .Select(change => (change.Player.ShortId, change.FromClub.ShortId, change.ToClub.ShortId))
+            .ToHashSet();
 
-        foreach (var transfer in transfers)
+        string? xml = null;
+        if (validation.Changes.Count > 0)
         {
-            var fromClub = _clubs.Resolve(transfer.From?.Name);
-            var toClub = _clubs.Resolve(transfer.To?.Name);
-            var identity = await _identities.GetAsync(transfer.Source, transfer.PlayerExternalId, cancellationToken);
-            var apiPlayer = new ExternalPlayer(
-                transfer.Source,
-                transfer.PlayerExternalId,
-                transfer.PlayerName,
-                null,
-                null,
-                transfer.To?.ExternalId,
-                transfer.To?.Name);
-            var match = identity is null
-                ? new PlayerMatchResult(
-                    transfer.Source,
-                    transfer.PlayerExternalId,
-                    transfer.PlayerName,
-                    null,
-                    0,
-                    MatchStatus.NoMatch,
-                    [new MatchFactor("identity", 0, $"Sem Unique ID do FM para {transfer.Source}. POST /identities primeiro.")])
-                : _scorer.ScoreKnownIdentity(apiPlayer, identity);
-
-            ClubChange? change = null;
-            if (identity is not null && fromClub is not null && toClub is not null &&
-                fromClub.Id.ShortId != toClub.Id.ShortId)
-            {
-                change = new ClubChange(FmId.FromShort(identity.FmPlayerShortId), fromClub.Id, toClub.Id);
-                changes.Add(change);
-            }
-
-            items.Add(new TransferExportItem(transfer, fromClub, toClub, identity, match, change));
+            xml = _exporter.ExportClubChanges(validation.Changes, DateTimeOffset.Now);
+            _metrics.IncrementExport();
+            _logger.LogInformation("{Event} count={Count}", AppLog.ExportCompleted, validation.Changes.Count);
         }
 
-        string? xml = changes.Count == 0 ? null : _exporter.ExportClubChanges(changes, DateTimeOffset.Now);
-        return new TransferExportResult(xml, items);
+        var items = matches.Select(match =>
+        {
+            var willExport = match.FmPlayerShortId is { } id &&
+                match.FromFmShortId is { } from &&
+                match.ToFmShortId is { } to &&
+                exportable.Contains((id, from, to));
+            return MapItem(match, willExport);
+        }).ToList();
+        return new TransferExportResult(xml, items, validation.Issues);
+    }
+
+    private static TransferExportItem MapItem(PlayerMatch match, bool willExport)
+    {
+        var transfer = new ExternalTransfer(
+            match.Source,
+            match.ExternalPlayerId,
+            match.PlayerName,
+            match.TransferDate,
+            match.TransferType,
+            match.FromApiId is null ? null : new ExternalClub(match.Source, match.FromApiId, match.FromApiName ?? match.FromApiId),
+            match.ToApiId is null ? null : new ExternalClub(match.Source, match.ToApiId, match.ToApiName ?? match.ToApiId));
+        var fromClub = match.FromFmShortId is { } fromId
+            ? new NamedFmEntity(match.FromFmName ?? fromId.ToString(), FmId.FromShort(fromId), null)
+            : null;
+        var toClub = match.ToFmShortId is { } toId
+            ? new NamedFmEntity(match.ToFmName ?? toId.ToString(), FmId.FromShort(toId), null)
+            : null;
+        var identity = match.FmPlayerShortId is { } fmId
+            ? new PlayerIdentity(match.Source, match.ExternalPlayerId, fmId, match.FmPlayerName)
+            : null;
+        var result = new PlayerMatchResult(
+            match.Source,
+            match.ExternalPlayerId,
+            match.PlayerName,
+            match.FmPlayerShortId,
+            match.Score,
+            match.Status,
+            match.Factors);
+        ClubChange? change = null;
+        if (willExport && identity is not null && fromClub is not null && toClub is not null)
+            change = new ClubChange(FmId.FromShort(identity.FmPlayerShortId), fromClub.Id, toClub.Id);
+        return new TransferExportItem(transfer, fromClub, toClub, identity, result, change, match.MatchKey);
     }
 }

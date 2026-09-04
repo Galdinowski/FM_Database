@@ -23,10 +23,14 @@ public sealed class SportmonksProvider : IFootballDataProvider
     public SportmonksProvider(
         HttpClient http,
         IOptions<SportmonksOptions> options,
-        ILogger<SportmonksProvider> logger)
+        ILogger<SportmonksProvider> logger,
+        IHttpResponseCache? cache = null,
+        IHttpCacheContext? cacheContext = null,
+        HttpCachePolicy? policy = null,
+        IAppMetrics? metrics = null)
     {
         _options = options;
-        _http = new ResilientHttp(http, logger, DisplayName, 2);
+        _http = new ResilientHttp(http, logger, DisplayName, 2, cache, cacheContext, policy, metrics);
     }
 
     public string Source => FootballSources.Sportmonks;

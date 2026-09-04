@@ -5,9 +5,11 @@
 | Program (top-level) | Host | Api | Endpoints, CORS, Swagger, schema SQLite | `Program.cs` |
 | ServiceCollectionExtensions | Composition | Core | Registo DI | `ServiceCollectionExtensions.cs` |
 | FootballDataRouter | Application | Application | Resolve fonte | `FootballDataRouter.cs` |
-| TransferExportService | Application | Application | Transfers → XML | `TransferExportService.cs` |
+| TransferExportService | Application | Application | Confirmados → XML | `TransferExportService.cs` |
+| PlayerMatchService | Application | Application | Sync + review | `PlayerMatchService.cs` |
+| ChangeSetValidator | Application | Application | Valida changeset | `ChangeSetValidator.cs` |
 | PlayerIdentityBinder | Application | Application | Body identidade | `PlayerIdentityBinder.cs` |
-| MatchScorer | Application | Application | Score identidade | `MatchScorer.cs` |
+| MatchScorer | Application | Application | Score identidade / catálogo | `MatchScorer.cs` |
 | NameNormalizer | Helper | Application | Normaliza nomes | `NameNormalizer.cs` |
 | ResilientHttp | Infra | Http | Retry/gate | `ResilientHttp.cs` |
 | JsonNameMapCatalog | Adapter | Mapping | Catálogo JSON | `JsonNameMapCatalog.cs` |

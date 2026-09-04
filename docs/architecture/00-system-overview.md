@@ -29,7 +29,7 @@ Class library Core (domínio + aplicação + infra)
         ficheiros JSON + SQLite local
 ```
 
-A solution `FmMarketUpdater.slnx` contém só os três projetos .NET. O frontend é um pacote npm **fora** da solution.
+A solution `FmMarketUpdater.slnx` contém Api, Core e os dois projetos de teste. O frontend é um pacote npm **fora** da solution.
 
 ## O que o produto faz hoje (código)
 
@@ -40,14 +40,14 @@ A solution `FmMarketUpdater.slnx` contém só os três projetos .NET. O frontend
 | Listar providers e plano gratuito | Sim | `GET /providers`, `/health` |
 | Buscar clubes na fonte | Sim | `GET /teams?source=&q=` |
 | Buscar jogadores/transfers na fonte | Sim | `GET /players`, `GET /transfers` |
-| CRUD de identidades fonte↔FM | Sim (list + upsert) | `GET/POST /identities` |
+| CRUD de identidades fonte↔FM | Sim (list + upsert + delete) | `GET/POST/DELETE /identities` |
 | Export XML a partir de IDs FM | Sim | `POST /export/xml` |
-| Export XML a partir de transfers | Sim | `POST /export/from-transfers` |
-| UI de revisão + gerar XML | Sim | `frontend/src/App.jsx` (seletor de fonte) |
-| Importar catálogo XML do PGE | Não | ausente no código |
-| Cache HTTP genérico / lastSync | Parcial | só dump iSports `/transfer` (TTL 6 min) |
-| Confirmar / rejeitar match | Não | UI só “Vincular FM UID” |
-| Matching automático por nome/nascimento | Código morto | `MatchScorer.ScoreNames` sem chamadores |
+| Export XML a partir de transfers | Sim; XML só confirmados | `POST /export/from-transfers`, `/export/confirmed` |
+| UI de revisão + gerar XML | Sim | `frontend/src/App.jsx` (Confirmar / Rejeitar) |
+| Importar catálogo XML do PGE | Não | `POST /catalog/players` (JSON) em vez de XML PGE |
+| Cache HTTP genérico / lastSync | Sim | SQLite `http_cache` + `sync_cursors`; iSports ainda cacheia o dump |
+| Confirmar / rejeitar match | Sim | `POST /matches/confirm`, `/matches/reject` |
+| Matching por nome/nascimento/nação/clube | Sim | `MatchScorer.ScorePlayer` + catálogo `fm_players` |
 | Vários providers de mercado | Sim | `IFootballDataRouter` + 4 adapters |
 
 ## Fronteira do sistema
@@ -63,10 +63,13 @@ FmMarketUpdater.Api
     │
     ├── FootballDataRouter → API-Football / Sportmonks / iSports / Transfermarkt
     ├── club.json (RAM)
-    └── SQLite identidades (Source + ExternalPlayerId)
+    └── SQLite (identidades, fm_players, player_matches, http_cache, sync_cursors)
             │
             ▼
-    TransferExportService
+    PlayerMatchService → review Confirm/Reject
+            │
+            ▼
+    TransferExportService (só confirmados)
             │
             ▼
     XML string / download

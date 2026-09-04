@@ -9,12 +9,12 @@ Prioridade: código > config > testes > `docs/FM26-MARKET-UPDATER-ANALYSIS.md`.
 | Catálogo FM | Import XML PGE (`FmCatalogImporter`) | JSON FMME `club/nation/competition.json` | Alta (modelo de dados diferente) |
 | Transfermarkt / Sportmonks | fora do plano original (Q11) | no código como adapters desligáveis; TM não oficial | Média |
 | Nomes de portas | `ITransferProvider` | `IFootballDataProvider` + `IFootballDataRouter` | Baixa |
-| Matching | Nome+nascimento+nação+clube; só review | Identidade manual; `ScoreNames` morto; export sem Confirm | Alta (comportamento) |
-| Persistência | cache HTTP, lastSync, decisões review | identidades + cache memória iSports `/transfer` | Alta |
-| UI | Confirmar / Rejeitar | Vincular FM UID | Alta |
-| Polly | mencionado | retry artesanal | Baixa |
-| Logs estruturados | lista de eventos | um `LogWarning` 429 | Média |
-| Descoberta pasta editor | sim | não | Média |
+| Matching | Nome+nascimento+nação+clube; só review | Implementado; export só Confirmed | Resolvido no código |
+| Persistência | cache HTTP, lastSync, decisões review | SQLite matches/cache/cursors + iSports memória | Resolvido no código |
+| UI | Confirmar / Rejeitar | Talões com Confirmar / Rejeitar / Vincular | Resolvido no código |
+| Polly | mencionado | retry artesanal + jitter | Baixa |
+| Logs estruturados | lista de eventos | `AppLog` + ILogger | Resolvido no código |
+| Descoberta pasta editor | sim | `GET /paths` | Resolvido no código |
 | Api sem regra | sim | `NameNormalizer` em `Program.cs` | Baixa |
 | `ICompetitionCatalog` | implícito no catálogo | carregado, não usado | Baixa |
 
@@ -22,19 +22,19 @@ Prioridade: código > config > testes > `docs/FM26-MARKET-UPDATER-ANALYSIS.md`.
 
 | Risco | Porquê | Acoplamento relacionado |
 |---|---|---|
-| XML não determinístico | `Random.Shared` em `db_random_id` | EditorXmlExporter |
+| XML não determinístico | Mitigado: `db_random_id` SHA-256 estável | EditorXmlExporter |
 | IDs FMME ≠ DB 2620 do jogo | NOTICE + plano avisam; sem validação runtime | Mapping |
 | Falso positivo de clube | fuzzy token score ≥ 20 | JsonNameMapCatalog.Resolve |
-| Sem jogador no catálogo FM | UID é digitado à mão; erro silencioso até o PGE | Identities |
+| Sem jogador no catálogo FM | Matching precisa de `POST /catalog/players`; sem isso só identidade/UID manual | Catalog |
 | Quota APIs | cada “Carregar” é HTTP real; Sportmonks cap de páginas; iSports 300s | Providers |
 | `EnsureCreated` + SQL one-shot | evolução futura da PK ainda pode exigir intervenção | Persistence |
 | Wrapper Transfermarkt | demo fly.dev instável; ToS do site; `Enabled=false` por omissão | TransfermarktProvider |
 | Swagger + API sem auth | uso local assumido | Api |
-| Código morto enganoso | `ScoreNames`, `Confirmed`/`Rejected`, competitions | MatchScorer / DI |
-| Frontend vs API | várias rotas órfãs; UI não lista identidades | App.jsx |
+| Código morto enganoso | `ICompetitionCatalog` ainda sem consumidores | DI |
+| Frontend vs API | UI usa `/sync` e `/matches`; `/identities` listagem ainda sem ecrã | App.jsx |
 | Sem git / CI | regressões só com testes Core parciais | repo |
 | Core = composition + infra | troca de adapter exige editar a library | ServiceCollectionExtensions |
-| `FromRaw` em `/export/xml` | IDs malformados podem 500 (`ArgumentException` não mapeada) | Program + FmId |
+| `FromRaw` em `/export/xml` | `ArgumentException` → 400 | Program + FmId |
 
 ## Dependências invertidas / fugas
 

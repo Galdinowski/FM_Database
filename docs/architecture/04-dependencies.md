@@ -73,6 +73,11 @@ Application **não** tem `using` de Infrastructure. CONFIRMADO.
 | `IFootballDataRouter` | `FootballDataRouter` | Scoped | idem |
 | `AppDbContext` | EF | Scoped | idem |
 | `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Scoped | idem |
+| `IFmPlayerCatalog` | `SqliteFmPlayerCatalog` | Scoped | idem |
+| `IPlayerMatchStore` | `SqlitePlayerMatchStore` | Scoped | idem |
+| `IPlayerMatchService` | `PlayerMatchService` | Scoped | idem |
+| `IHttpResponseCache` | `SqliteHttpCache` | Scoped | idem |
+| `IChangeSetValidator` | `ChangeSetValidator` | Singleton | idem |
 | `ITransferExportService` | `TransferExportService` | Scoped | idem |
 
 Uma **mesma classe** (`JsonNameMapCatalog`) implementa três interfaces de catálogo, mas são **três instâncias** distintas (ficheiros diferentes). CONFIRMADO.

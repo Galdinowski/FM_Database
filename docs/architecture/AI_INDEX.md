@@ -21,7 +21,7 @@ Antes de modificar código:
 App **local** híbrida: API ASP.NET Core 8 (Minimal APIs) + biblioteca `FmMarketUpdater.Core` + UI React/Vite.
 
 - Runtime: .NET 8, Node (Vite 5 / React 18)
-- Persistência: SQLite via EF Core (`player_identities` PK `Source` + `ExternalPlayerId`)
+- Persistência: SQLite via EF Core (`player_identities`, `fm_players`, `player_matches`, `http_cache`, `sync_cursors`)
 - Catálogo FM: JSON estático FMME (`club.json` ~90k, `nation.json` 226, `competition.json` 1825)
 - Integrações mercado: API-Football, Sportmonks (free 2 ligas), iSports (trial), Transfermarkt via REST wrapper (opcional). BYOK. Router `IFootballDataRouter`
 - Saída: XML do Pre-Game Editor FM26 (alteração de clube)
@@ -34,7 +34,8 @@ Detalhe: [01-technology-stack.md](01-technology-stack.md)
 |---|---|---|---|
 | `FmMarketUpdater.Api` | Web API | `src/FmMarketUpdater.Api/` | Endpoints HTTP, CORS, Swagger, middleware de erro |
 | `FmMarketUpdater.Core` | Class library | `src/FmMarketUpdater.Core/` | Domínio, aplicação, infra, DI |
-| `FmMarketUpdater.Core.Tests` | xUnit | `tests/FmMarketUpdater.Core.Tests/` | FmId, catálogo, XML, parsers, router |
+| `FmMarketUpdater.Core.Tests` | xUnit + FluentAssertions | `tests/FmMarketUpdater.Core.Tests/` | unitários Core + SQLite |
+| `FmMarketUpdater.Api.Tests` | xUnit + FluentAssertions | `tests/FmMarketUpdater.Api.Tests/` | WebApplicationFactory |
 | `fm-market-updater-ui` | SPA | `frontend/` | Dois ecrãs: revisão / gerar XML |
 | `FmMarketUpdater.slnx` | Solution | raiz | Agrupa src + tests; **não** inclui frontend |
 
@@ -46,12 +47,12 @@ Detalhe: [01-technology-stack.md](01-technology-stack.md)
 |---|---|---|
 | Api host | `src/FmMarketUpdater.Api/Program.cs` | Rotas e DTOs HTTP |
 | Domain | `src/FmMarketUpdater.Core/Domain/` | `FmId`, modelos, constantes PGE, `FootballSources` |
-| Application | `src/FmMarketUpdater.Core/Application/` | Contratos, router, export, matching, binder de identidade |
+| Application | `src/FmMarketUpdater.Core/Application/` | Contratos, router, match service, export, scorer, validator, binder |
 | Mapping | `src/FmMarketUpdater.Core/Infrastructure/Mapping/` | Catálogo JSON FMME |
 | Http | `Infrastructure/Http/` | `ResilientHttp`, `FootballJson` |
 | ApiFootball / Sportmonks / ISports / Transfermarkt | `Infrastructure/*/` | Clientes HTTP |
 | FmXml | `Infrastructure/FmXml/` | Geração XML |
-| Persistence | `Infrastructure/Persistence/` | SQLite identidades + schema ensure |
+| Persistence | `Infrastructure/Persistence/` | SQLite identidades, players, matches, cache, cursors |
 | Composition | `ServiceCollectionExtensions.cs` | DI |
 | UI | `frontend/src/App.jsx` | Fonte + `/export/from-transfers` + `POST /identities` |
 
@@ -63,14 +64,15 @@ Fluxo principal (CONFIRMADO):
 
 ```text
 App.jsx (ReviewPage / XmlPage)
-  → POST /export/from-transfers { source, teamId|playerId }
-      → TransferExportService
-          → FootballDataRouter.Resolve(source)
-          → IFootballDataProvider.GetTransfers*
+  → POST /sync/transfers { source, teamId|playerId }
+      → PlayerMatchService
+          → FootballDataRouter + provider (HTTP cache)
           → JsonNameMapCatalog (clubes)
-          → SqlitePlayerIdentityStore.GetAsync(source, externalId)
-          → MatchScorer (só identidade conhecida)
-          → EditorXmlExporter
+          → identidades + fm_players
+          → MatchScorer (identidade ou bloco nome/nascimento/nação/clube)
+          → player_matches (REVIEW)
+  → POST /matches/confirm
+  → POST /export/confirmed → ChangeSetValidator → EditorXmlExporter
 ```
 
 Índice: [indexes/components.md](indexes/components.md)
@@ -128,11 +130,11 @@ Detalhe: [09-integrations.md](09-integrations.md)
 
 ## Architecture Risks
 
-- Plano em `docs/FM26-MARKET-UPDATER-ANALYSIS.md` descreve importador PGE, cache genérico, review Confirm/Reject — **não implementados**.
+- Plano em `docs/FM26-MARKET-UPDATER-ANALYSIS.md` descreve importador XML PGE — **ainda não implementado**. Cache, review Confirm/Reject e matching estão no código.
 - Transfermarkt não é API oficial; depende de wrapper comunitário; desligável.
 - iSports não tem plano gratuito permanente.
 - Sportmonks free não cobre Premier League / top 5.
-- Matching efetivo = identidade manual + resolução de clube por nome.
+- Matching efetivo = identidade conhecida **ou** catálogo `fm_players`; export só após Confirmar.
 - Sem autenticação; CORS localhost; chaves só no backend (BYOK).
 
 Detalhe: [16-architecture-risks.md](16-architecture-risks.md)

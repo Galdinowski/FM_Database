@@ -5,7 +5,7 @@
 | Host / endpoints | Api | `src/FmMarketUpdater.Api/Program.cs` | Rotas HTTP |
 | Config host | Api | `appsettings*.json`, `launchSettings.json` | Options, URLs |
 | Domain | Core | `src/FmMarketUpdater.Core/Domain/` | FmId, models, constants, FootballSources |
-| Application | Core | `src/FmMarketUpdater.Core/Application/` | Contratos, router, export, score, binder |
+| Application | Core | `src/FmMarketUpdater.Core/Application/` | Contratos, router, match, export, score, validator, binder |
 | Http | Core | `Infrastructure/Http/` | ResilientHttp, FootballJson |
 | Mapping | Core | `Infrastructure/Mapping/` + `Data/mapping/` | Catálogo FMME |
 | ApiFootball | Core | `Infrastructure/ApiFootball/` | Cliente REST |
@@ -14,7 +14,8 @@
 | Transfermarkt | Core | `Infrastructure/Transfermarkt/` | Cliente wrapper |
 | FmXml | Core | `Infrastructure/FmXml/` | XML PGE |
 | Persistence | Core | `Infrastructure/Persistence/` | SQLite + schema |
+| Paths | Core | `Infrastructure/Paths/` | Pasta editor data |
 | Composition | Core | `ServiceCollectionExtensions.cs` | DI |
 | UI | frontend | `frontend/src/` | Dois ecrãs + seletor de fonte |
-| Tests | Tests | `CatalogAndXmlTests.cs`, `ProviderParserTests.cs` | ID, clubs, XML, parsers, router |
+| Tests | Tests | `tests/FmMarketUpdater.Core.Tests/`, `tests/FmMarketUpdater.Api.Tests/` | unitários + SQLite + WebApplicationFactory |
 | Plano (não código) | docs | `docs/FM26-MARKET-UPDATER-ANALYSIS.md` | Intenção original |

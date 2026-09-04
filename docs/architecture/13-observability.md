@@ -5,12 +5,11 @@
 | O quê | Onde | Confiança |
 |---|---|---|
 | Config níveis | `appsettings.json` Default=Information, Microsoft.AspNetCore=Warning | CONFIRMADA |
-| Único log de aplicação | `ResilientHttp` `LogWarning` em 429 e 5xx (`{Provider}`, `{Path}` **sem query**) | CONFIRMADA |
-| ILogger injetado | quatro providers (via ResilientHttp) | CONFIRMADA |
+| Logs de aplicação | `AppLog` + `ILogger`: `SYNC_STARTED`, `PROVIDER_REQUEST`, `PLAYER_MATCHED`, `CHANGE_CREATED`, `EXPORT_COMPLETED`; 429/5xx em `ResilientHttp` | CONFIRMADA |
+| ILogger injetado | providers, `PlayerMatchService`, `TransferExportService` | CONFIRMADA |
+| Métricas locais | `IAppMetrics` + `GET /metrics` (pedidos, 429, exports, review/confirmed) | CONFIRMADA |
 
-Não há Serilog, Application Insights, OpenTelemetry, Sentry, métricas Prometheus, audit trail.
-
-Eventos do plano (`SYNC_STARTED`, `PROVIDER_REQUEST`, `PLAYER_MATCHED`, `CHANGE_CREATED`, `EXPORT_COMPLETED`) **não existem**. CONFLITO DOC.
+Não há Serilog, Application Insights, OpenTelemetry, Sentry, métricas Prometheus.
 
 O `LogWarning` usa `FootballJson.PathWithoutQuery` — sem token na query. CONFIRMADO.
 
@@ -27,7 +26,7 @@ Erros de `fetch` vão para `useState` `error` e render `.err`. Sem analytics. `A
 ```text
 FmId.FromShort/FromLong          → ArgumentOutOfRange / ArgumentException
                                  → não capturado pelo middleware (só InvalidOperationException)
-                                 → 500 se chegar à API (ex. FromRaw em /export/xml com valor inválido de FromLong)
+                                 → middleware 400 (`ArgumentException`)
 
 JsonNameMapCatalog.ctor          → FileNotFoundException se JSON em falta
 ResolveMappingDirectory          → DirectoryNotFoundException

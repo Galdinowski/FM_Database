@@ -97,7 +97,7 @@ Cópia em `Data/mapping`. Sem rede ao GitHub em runtime. Ver `NOTICE.txt`.
 
 ## 7. Vite dev proxy
 
-Encaminha `/health`, `/providers`, `/teams`, `/clubs`, `/nations`, `/players`, `/transfers`, `/identities`, `/export` para `:5107`.
+Encaminha `/health`, `/providers`, `/teams`, `/clubs`, `/nations`, `/players`, `/transfers`, `/identities`, `/export`, `/matches`, `/sync`, `/catalog`, `/metrics`, `/paths` para `:5107`.
 
 ---
 

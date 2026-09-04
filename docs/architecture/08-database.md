@@ -1,6 +1,6 @@
 # 08 — Banco de dados e dados estáticos
 
-Há **dois** armazéns: SQLite (identidades) e JSON FMME (catálogo). Não há SQL files, views, procedures, triggers, migrations EF.
+Há **dois** armazéns: SQLite (identidades, jogadores FM, matches, cache HTTP, cursors) e JSON FMME (clubes/nações). Não há SQL files, views, procedures, triggers, migrations EF.
 
 ---
 
@@ -10,7 +10,7 @@ Há **dois** armazéns: SQLite (identidades) e JSON FMME (catálogo). Não há S
 |---|---|---|
 | Engine | SQLite via EF Core 8 | CONFIRMADA |
 | Path | `%LOCALAPPDATA%\FmMarketUpdater\app.db` | CONFIRMADA |
-| Criação | `PlayerIdentitySchema.Ensure` no startup (`EnsureCreated` + migração one-shot) | CONFIRMADA `Program.cs` |
+| Criação | `AppSchema.Ensure` no startup (`EnsureCreated` + migração PK + `CREATE TABLE IF NOT EXISTS`) | CONFIRMADA `Program.cs` |
 | Migrations EF | Nenhuma pasta / `dotnet ef` | CONFIRMADA ausência |
 
 ### Tabela `player_identities`
@@ -28,7 +28,16 @@ Sem unique em `FmPlayerShortId` (o mesmo UID FM pode existir em várias fontes).
 
 Migração: se a tabela antiga tiver `ApiFootballPlayerId` e não tiver `Source`, copia para `api-football` + `CAST(ApiFootballPlayerId AS TEXT)` e troca o nome da tabela. CONFIRMADO `PlayerIdentitySchema.Ensure`.
 
-Classificação: **específica**, **crítica** (sem ela o export de transfers não gera XML).
+Classificação: **específica**, **crítica** (identidade conhecida fecha o candidato; Confirm grava de novo).
+
+### Tabelas novas
+
+| Tabela | PK | Uso |
+|---|---|---|
+| `fm_players` | `ShortId` | Catálogo FM para matching |
+| `player_matches` | `MatchKey` | Review (score, fatores, Confirmed/Rejected) |
+| `http_cache` | `Provider` + `CacheKey` | Corpo JSON + `ExpiresAt` |
+| `sync_cursors` | `Source` + `ScopeKind` + `ScopeId` | `LastSyncAt` |
 
 ### Componente → Método → Query → Tabela
 
@@ -37,9 +46,14 @@ Classificação: **específica**, **crítica** (sem ela o export de transfers n�
 | `SqlitePlayerIdentityStore` | `GetAsync` | `FirstOrDefaultAsync` Source+ExternalPlayerId | `player_identities` |
 | `SqlitePlayerIdentityStore` | `GetAllAsync` | `ToListAsync` | `player_identities` |
 | `SqlitePlayerIdentityStore` | `UpsertAsync` | `FindAsync` + `Add` ou update | `player_identities` |
-| `PlayerIdentitySchema` | `Ensure` | `EnsureCreated` + SQL cru se schema antigo | `player_identities` |
+| `SqlitePlayerIdentityStore` | `DeleteAsync` | `FindAsync` + `Remove` | `player_identities` |
+| `SqliteFmPlayerCatalog` | Get/Search/Upsert | EF | `fm_players` |
+| `SqlitePlayerMatchStore` | Query/Upsert | EF | `player_matches` |
+| `SqliteHttpCache` | Get/Set | EF + TTL | `http_cache` |
+| `SqliteSyncCursorStore` | Get/Set | EF | `sync_cursors` |
+| `AppSchema` | `Ensure` | `EnsureCreated` + SQL cru | todas |
 
-Não há cache de responses API-Football/Sportmonks/Transfermarkt nesta base. iSports cacheia o dump de `/transfer` **em memória** no provider (não SQLite).
+Cache HTTP genérico está em `http_cache` (TTL por tipo de path). iSports ainda cacheia o dump `/transfer` **em memória** além do cache HTTP.
 
 ---
 
@@ -68,5 +82,5 @@ Parser: `JsonNameMapCatalog.TryReadId` aceita number ou string.
 
 - Views, stored procedures, functions, triggers
 - Schemas SQL versionados além da migração one-shot
-- Tabela de matches, cache HTTP persistente, lastSync, changeset
-- Catálogo de jogadores FM persistido
+- Catálogo XML do PGE (pessoas importadas do Editor)
+- Migrations EF versionadas

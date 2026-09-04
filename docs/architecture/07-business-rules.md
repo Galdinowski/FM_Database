@@ -53,8 +53,8 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 
 | Campo | Valor |
 |---|---|
-| Regra | `ClubChange` só se `identity != null` **e** `fromClub != null` **e** `toClub != null` **e** clubes diferentes. Sem UID FM gravado → `NoMatch` e fator `"POST /identities first."` |
-| Localização | `TransferExportService.cs` (`GetAsync(transfer.Source, transfer.PlayerExternalId)`) |
+| Regra | `ClubChange` no XML só se o match está **Confirmed**, tem UID FM, clubes resolvidos e origem ≠ destino. Sem confirmar → não exporta. |
+| Localização | `ChangeSetValidator` + `TransferExportService.Export` |
 | Componente | `TransferExportService` |
 | Método | `BuildAsync` |
 | Entradas | `ExternalTransfer`, catálogo, SQLite |
@@ -68,26 +68,26 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 
 | Campo | Valor |
 |---|---|
-| Regra | Com identidade: score = `ExternalIdWeight` (100), status = **sempre** `ReviewRequired`. Não usa nascimento, nome, nacionalidade nem clube. |
-| Localização | `MatchScorer.cs` `ScoreKnownIdentity` L15–28; chamado em `TransferExportService.cs` L59 |
-| Componente | `MatchScorer` |
-| Entradas | `ExternalPlayer` (parcial), `PlayerIdentity` |
-| Efeitos | Metadados `matchStatus` / `matchScore` na resposta; **não** bloqueiam o XML se R4 passar |
+| Regra | Com identidade: score = `ExternalIdWeight` (100), status = **sempre** `ReviewRequired` até Confirmar. Sem identidade: `ScorePlayer` (nascimento, nome, nação, clube) no bloco; abaixo de `MinReviewScore` → `NoMatch`. Nunca `Confirmed` automático. |
+| Localização | `MatchScorer.ScoreKnownIdentity` / `ScorePlayer` / `Select`; `PlayerMatchService` |
+| Componente | `MatchScorer` + `PlayerMatchService` |
+| Entradas | `ExternalPlayer`, `FmPlayer` / `PlayerIdentity` |
+| Efeitos | `player_matches`; XML só após `POST /matches/confirm` |
 | Confiança | CONFIRMADA |
 
-`willExport` na API é `x.Change is not null`, não `MatchStatus.Confirmed`. CONFIRMADO `Program.cs` L148.
+`willExport` na API é `x.Change is not null`, o que só acontece para linhas que passaram no `ChangeSetValidator` (Confirmed + clubes).
 
 ---
 
-## R6 — Scoring por nome (código existente, não usado)
+## R6 — Scoring por catálogo FM
 
 | Campo | Valor |
 |---|---|
-| Regra | Nome exacto +30; mesmo “surname” (último token) +20; nacionalidade +10; clube +15. Status `ReviewRequired` se `score >= 70` e `fmId != null`; senão `NoMatch`. `Confirmed`/`Rejected` nunca são atribuídos aqui. |
-| Localização | `MatchScorer.ScoreNames` L30–65; `SharesSurname` L67 |
+| Regra | Nascimento +40; nome exacto +30; apelido +20; nacionalidade +10; clube +15. Review se `score >= MinReviewScore` (50). Empate próximo (`CloseCandidateDelta` 8) fica em REVIEW com fator `tie`. `Confirmed`/`Rejected` só via endpoints de decisão. |
+| Localização | `MatchScorer.ScorePlayer` / `Select`; pesos em `Matching` options |
 | Componente | `MatchScorer` |
-| Chamadores de produção | Nenhum |
-| Confiança | CONFIRMADA existência; fluxo = código morto |
+| Chamadores de produção | `PlayerMatchService` |
+| Confiança | CONFIRMADA |
 
 ---
 
@@ -187,9 +187,9 @@ Na API, `PlayerId` também ganha a `TeamId`. IDs aceitam JSON string ou number (
 |---|---|
 | Nada se aplica sem Confirmar na UI | Exporta se R4 verdadeiro; status fica `ReviewRequired` |
 | Matching nascimento + nação + clube | `ScoreNames` morto; `BirthDate` parseado na API mas não usado no export |
-| Cache / TTL / lastSync por clube | Só dump iSports em memória |
-| Validar jogador no catálogo FM importado | Não há catálogo de jogadores FM, só identidades manuais |
-| Logs `SYNC_STARTED` / `PLAYER_MATCHED` | Ausente |
-| Import XML PGE | Ausente |
+| Cache / TTL / lastSync por clube | SQLite `http_cache` + `sync_cursors`; iSports dump em memória |
+| Validar jogador no catálogo FM importado | Catálogo `fm_players` (JSON via API); import XML PGE ainda ausente |
+| Logs `SYNC_STARTED` / `PLAYER_MATCHED` | `AppLog` + ILogger |
+| Import XML PGE | Ausente; `POST /catalog/players` |
 
 Conflito: documentação de planeamento **não** descreve o comportamento atual. Prioridade: código.

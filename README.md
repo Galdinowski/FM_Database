@@ -13,7 +13,7 @@ Repositório: [Galdinowski/FM_Database](https://github.com/Galdinowski/FM_Databa
 3. Exige um vínculo **manual** jogador da fonte → Unique ID curto do FM.
 4. Exporta só mudanças de clube (`contract.club`) no formato do PGE FM26 (database **2620**).
 
-A UI tem dois ecrãs: **Revisão de matches** e **Gerar XML**. A fonte escolhe-se no seletor (só as que tiverem chave/flag).
+A UI tem dois ecrãs: **Revisão** (sync + candidatos + Confirmar/Rejeitar) e **Gerar XML** (só confirmados). A fonte escolhe-se no seletor (só as que tiverem chave/flag).
 
 ## Fontes (só modelo gratuito)
 
@@ -77,11 +77,13 @@ Abre http://localhost:5173. O Vite faz proxy para a API na porta 5107.
 dotnet test FmMarketUpdater.slnx
 ```
 
+xUnit + FluentAssertions: unitários e SQLite em `tests/FmMarketUpdater.Core.Tests/`; API com `WebApplicationFactory` em `tests/FmMarketUpdater.Api.Tests/`.
+
 ## Fluxo no Editor
 
 1. Na UI, escolhe a fonte, carrega transferências (ex.: API-Football `teamId` `50` = Manchester City).
-2. Vincula cada jogador ao Unique ID curto do FM (o que vês no Editor).
-3. Gera e descarrega o XML.
+2. Revê candidatos (nome, nascimento, nacionalidade, clube). Vincula o Unique ID curto do FM se faltar.
+3. Confirma os movimentos. Só confirmados entram no XML.
 4. No Pre-Game Editor, importa o XML, confirma as alterações e usa **File → Save Editor Data As…** (FMF).
 5. Coloca o FMF na pasta `editor data` do FM26 e inicia um **jogo novo** com esse ficheiro.
 
@@ -96,9 +98,16 @@ O PGE precisa de estar alinhado à database **2620** do jogo. Se o Editor ainda 
 | `GET` | `/clubs?q=` | Busca clube FM |
 | `GET` | `/teams?source=&q=` | Busca clube na fonte |
 | `GET` | `/transfers?source=&teamId=` ou `playerId=` | Transferências |
-| `GET` / `POST` | `/identities` | Vínculos fonte + id externo ↔ Unique ID FM |
-| `POST` | `/export/from-transfers` | XML + relatório (`source`, `teamId` / `playerId`) |
+| `GET` / `POST` / `DELETE` | `/identities` | Vínculos fonte + id externo ↔ Unique ID FM |
+| `POST` | `/sync/transfers` | Sync + matching (`source`, `teamId` / `playerId`, `force`) |
+| `GET` | `/matches` | Matches persistidos (`status`, `source`, scope) |
+| `POST` | `/matches/bind` | Vincular Unique ID FM (continua em revisão) |
+| `POST` | `/matches/confirm` · `/matches/reject` | Decisão de review |
+| `GET` / `POST` | `/catalog/players` | Jogadores FM para o matching |
+| `POST` | `/export/confirmed` | XML só de matches confirmados |
+| `POST` | `/export/from-transfers` | Sync + relatório; XML só se houver confirmados |
 | `POST` | `/export/xml` | XML a partir de IDs FM já conhecidos |
+| `GET` | `/paths` · `/metrics` | Pasta editor data + contadores locais |
 
 ## Estrutura
 
@@ -106,6 +115,7 @@ O PGE precisa de estar alinhado à database **2620** do jogo. Se o Editor ainda 
 src/FmMarketUpdater.Api/     Minimal API ASP.NET Core 8
 src/FmMarketUpdater.Core/    Domínio, providers, XML, SQLite, mappings
 tests/FmMarketUpdater.Core.Tests/
+tests/FmMarketUpdater.Api.Tests/
 frontend/                    React + Vite
 docs/                        Plano e análise de arquitetura
 ```
@@ -115,7 +125,7 @@ docs/                        Plano e análise de arquitetura
 - Patch dos `.dat` oficiais
 - Endpoints pagos (Sportmonks rumours/odds, iSports live animation, etc.)
 - Pack FMF público / SaaS
-- Matching automático sem revisão (sem Unique ID gravado não exporta)
+- Apply automático sem revisão (nada entra no XML sem Confirmar)
 - Scraper HTML do Transfermarkt
 
 Detalhe do desenho: [`docs/FM26-MARKET-UPDATER-ANALYSIS.md`](docs/FM26-MARKET-UPDATER-ANALYSIS.md) e [`docs/architecture/`](docs/architecture/).

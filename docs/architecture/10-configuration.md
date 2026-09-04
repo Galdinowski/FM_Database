@@ -4,7 +4,7 @@
 
 | Ficheiro | Papel |
 |---|---|
-| `src/FmMarketUpdater.Api/appsettings.json` | Logging, `AllowedHosts=*`, secções ApiFootball / Sportmonks / ISports / Transfermarkt |
+| `src/FmMarketUpdater.Api/appsettings.json` | Logging, `AllowedHosts=*`, fontes, `Matching`, `HttpCache` |
 | `src/FmMarketUpdater.Api/appsettings.Development.json` | Chaves vazias + `Transfermarkt:Enabled=false` |
 | `src/FmMarketUpdater.Api/Properties/launchSettings.json` | URLs 5107 / 7139, `ASPNETCORE_ENVIRONMENT=Development` |
 | `frontend/vite.config.js` | porta 5173 + proxy |
@@ -22,6 +22,7 @@ Não há `appsettings.Production.json`, user-secrets no repo, feature flags, nem
 | `ISports__ApiKey` | BYOK iSports trial | PROVÁVEL |
 | `Transfermarkt__Enabled` / `Transfermarkt__BaseUrl` | Liga o wrapper REST | CONFIRMADA Options |
 | `ASPNETCORE_ENVIRONMENT` | launchSettings Development | CONFIRMADA |
+| `Sqlite__DataSource` | Path do `app.db` (omissão: `%LOCALAPPDATA%\FmMarketUpdater\app.db`) | CONFIRMADA |
 
 `SpecialFolder.LocalApplicationData` define o path do SQLite — não é env var, é pasta do OS.
 

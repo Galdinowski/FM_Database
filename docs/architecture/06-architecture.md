@@ -64,6 +64,11 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 | `IFootballDataRouter` | `FootballDataRouter` | Não |
 | `IEditorXmlExporter` | `EditorXmlExporter` | Não |
 | `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Não |
+| `IFmPlayerCatalog` | `SqliteFmPlayerCatalog` | Não |
+| `IPlayerMatchStore` | `SqlitePlayerMatchStore` | Não |
+| `IPlayerMatchService` | `PlayerMatchService` | Não |
+| `IHttpResponseCache` | `SqliteHttpCache` | Não |
+| `IChangeSetValidator` | `ChangeSetValidator` | Não |
 | `ITransferExportService` | `TransferExportService` | Não |
 | `MatchScorer` | concreto | — |
 
@@ -75,7 +80,7 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 |---|---|---|
 | Catálogo FM | `JsonNameMapCatalog` | inbound dados estáticos |
 | Mercado | 4× `IFootballDataProvider` + router | outbound REST |
-| Persistência identidades | `SqlitePlayerIdentityStore` | outbound SQLite |
+| Persistência | identidades, `fm_players`, matches, cache, cursors | outbound SQLite |
 | Pack editor | `EditorXmlExporter` | outbound XML (ficheiro lógico) |
 
 O PGE/FM26 **não** é chamado pela app. O utilizador é o adapter humano.
@@ -100,7 +105,8 @@ Exceção: `NameNormalizer` está em Application e é usado por Infrastructure �
 |---|---|---|
 | 3× `JsonNameMapCatalog` | ~90k clubes + nações + competições em RAM | CRÍTICO memória/startup |
 | `EditorXmlExporter` | stateless (usa `Random.Shared`) | baixo |
-| `MatchScorer` | pesos `init` | baixo |
+| `MatchScorer` | pesos via `Matching` options | baixo |
+| `IAppMetrics` / `HttpCachePolicy` | contadores + TTL | baixo |
 | `ApiFootballProvider` / Sportmonks / iSports / Transfermarkt | `SemaphoreSlim` via ResilientHttp + HttpClient | concorrência HTTP |
 
 `AppDbContext` / store / `TransferExportService` / `FootballDataRouter` são **Scoped**.

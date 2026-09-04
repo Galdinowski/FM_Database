@@ -23,11 +23,23 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 
 | Campo | Valor |
 |---|---|
-| Responsabilidade | Orquestra transfers → matches → XML |
-| Chamado por | `POST /export/from-transfers` (UI) |
-| Depende de | `IFootballDataRouter`, `IClubCatalog`, `IPlayerIdentityStore`, `IEditorXmlExporter`, `MatchScorer` |
+| Responsabilidade | Exporta matches **Confirmed** para XML |
+| Chamado por | `POST /export/confirmed`, `/export/from-transfers` |
+| Depende de | `IPlayerMatchService`, `IPlayerMatchStore`, `IChangeSetValidator`, `IEditorXmlExporter` |
 | Acoplamento | **ALTO** |
 | Risco | Qualquer mudança de contrato quebra o único fluxo de produto |
+
+---
+
+## PlayerMatchService
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Sync, scoring, bind/confirm/reject |
+| Chamado por | `/sync/transfers`, `/matches/*` |
+| Depende de | router, clubes, identidades, `fm_players`, matches, scorer |
+| Acoplamento | **ALTO** |
+| Risco | Sem catálogo FM os candidatos só existem via identidade/UID manual |
 
 ---
 

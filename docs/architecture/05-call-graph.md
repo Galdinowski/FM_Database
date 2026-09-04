@@ -41,9 +41,15 @@ Startup: `AddFmMarketUpdater` → `PlayerIdentitySchema.Ensure` (EnsureCreated +
 | GET | `/teams` | router → SearchTeamsAsync |
 | GET | `/players` | router |
 | GET | `/transfers` | router |
-| GET / POST | `/identities` | store; POST usa `PlayerIdentityBinder` |
+| GET / POST / DELETE | `/identities` | store; POST usa `PlayerIdentityBinder` |
+| GET | `/matches` | IPlayerMatchStore |
+| POST | `/sync/transfers` | IPlayerMatchService |
+| POST | `/matches/bind` · `/confirm` · `/reject` | IPlayerMatchService |
+| GET / POST | `/catalog/players` | IFmPlayerCatalog |
+| GET | `/paths` · `/metrics` | locator + IAppMetrics |
 | POST | `/export/xml` | IEditorXmlExporter |
-| POST | `/export/from-transfers` | ITransferExportService (`source`, `teamId`/`playerId` string ou número) |
+| POST | `/export/confirmed` | ITransferExportService (só Confirmed) |
+| POST | `/export/from-transfers` | sync + export; XML só confirmados |
 
 ---
 
@@ -51,19 +57,22 @@ Startup: `AddFmMarketUpdater` → `PlayerIdentitySchema.Ensure` (EnsureCreated +
 
 ```text
 ReviewPage.load()
-  → POST /export/from-transfers { source, teamId | playerId }
-      → TransferExportService.BuildAsync
+  → POST /sync/transfers { source, teamId | playerId, force }
+      → PlayerMatchService.Sync*
           → FootballDataRouter.Resolve(source)
-          → GetTransfersByTeamAsync | GetTransfersByPlayerAsync
+          → GetTransfers* (HTTP cache SQLite, salvo force)
+          → plantel para enriquecer nascimento/nação (team sync)
           → por transfer:
-              IClubCatalog.Resolve(From/To.Name)
-              IPlayerIdentityStore.GetAsync(source, playerExternalId)
-              MatchScorer.ScoreKnownIdentity se houver identity
-              ClubChange se identity + from + to + from≠to
-          → EditorXmlExporter se changes.Count>0
+              preservar Confirmed/Rejected
+              identidade conhecida → ScoreKnownIdentity (REVIEW)
+              senão bloco nascimento/nome/clube + ScorePlayer
+          → persistir player_matches
+  → POST /matches/confirm | /reject | /bind
 ```
 
 **CONFIRMADO.**
+
+Export na UI: `POST /export/confirmed` → `ChangeSetValidator` → XML só confirmados.
 
 ---
 
@@ -113,6 +122,5 @@ Inalterado: property `1348695145`, orvs/svvs 2620, `Random.Shared` em `db_random
 
 ## Métodos sem call graph de produção
 
-- `MatchScorer.ScoreNames`
 - `TransferExportService.BuildXml`
 - `JsonNameMapCatalog.ResolveByShortId`

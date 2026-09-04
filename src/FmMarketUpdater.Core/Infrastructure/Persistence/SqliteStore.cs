@@ -12,6 +12,10 @@ public sealed class AppDbContext : DbContext
     }
 
     public DbSet<PlayerIdentityRow> Identities => Set<PlayerIdentityRow>();
+    public DbSet<FmPlayerRow> Players => Set<FmPlayerRow>();
+    public DbSet<PlayerMatchRow> Matches => Set<PlayerMatchRow>();
+    public DbSet<HttpCacheRow> HttpCache => Set<HttpCacheRow>();
+    public DbSet<SyncCursorRow> SyncCursors => Set<SyncCursorRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -22,6 +26,41 @@ public sealed class AppDbContext : DbContext
             entity.Property(x => x.Source).HasMaxLength(40);
             entity.Property(x => x.ExternalPlayerId).HasMaxLength(80);
             entity.Property(x => x.DisplayName).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<FmPlayerRow>(entity =>
+        {
+            entity.ToTable("fm_players");
+            entity.HasKey(x => x.ShortId);
+            entity.Property(x => x.Name).HasMaxLength(200);
+            entity.Property(x => x.Nationality).HasMaxLength(80);
+            entity.Property(x => x.Position).HasMaxLength(40);
+        });
+
+        modelBuilder.Entity<PlayerMatchRow>(entity =>
+        {
+            entity.ToTable("player_matches");
+            entity.HasKey(x => x.MatchKey);
+            entity.Property(x => x.MatchKey).HasMaxLength(240);
+            entity.HasIndex(x => new { x.Source, x.Status });
+            entity.HasIndex(x => new { x.ScopeKind, x.ScopeId });
+        });
+
+        modelBuilder.Entity<HttpCacheRow>(entity =>
+        {
+            entity.ToTable("http_cache");
+            entity.HasKey(x => new { x.Provider, x.CacheKey });
+            entity.Property(x => x.Provider).HasMaxLength(40);
+            entity.Property(x => x.CacheKey).HasMaxLength(400);
+        });
+
+        modelBuilder.Entity<SyncCursorRow>(entity =>
+        {
+            entity.ToTable("sync_cursors");
+            entity.HasKey(x => new { x.Source, x.ScopeKind, x.ScopeId });
+            entity.Property(x => x.Source).HasMaxLength(40);
+            entity.Property(x => x.ScopeKind).HasMaxLength(20);
+            entity.Property(x => x.ScopeId).HasMaxLength(80);
         });
     }
 }
@@ -34,11 +73,138 @@ public sealed class PlayerIdentityRow
     public string? DisplayName { get; set; }
 }
 
-public static class PlayerIdentitySchema
+public sealed class FmPlayerRow
+{
+    public long ShortId { get; set; }
+    public string Name { get; set; } = "";
+    public string? BirthDate { get; set; }
+    public string? Nationality { get; set; }
+    public long? ClubShortId { get; set; }
+    public string? Position { get; set; }
+}
+
+public sealed class PlayerMatchRow
+{
+    public string MatchKey { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string ExternalPlayerId { get; set; } = "";
+    public string PlayerName { get; set; } = "";
+    public string? TransferDate { get; set; }
+    public string? TransferType { get; set; }
+    public string? FromApiId { get; set; }
+    public string? FromApiName { get; set; }
+    public string? ToApiId { get; set; }
+    public string? ToApiName { get; set; }
+    public long? FromFmShortId { get; set; }
+    public string? FromFmName { get; set; }
+    public long? ToFmShortId { get; set; }
+    public string? ToFmName { get; set; }
+    public long? FmPlayerShortId { get; set; }
+    public string? FmPlayerName { get; set; }
+    public int Score { get; set; }
+    public int Status { get; set; }
+    public string FactorsJson { get; set; } = "[]";
+    public string CandidatesJson { get; set; } = "[]";
+    public string? BirthDate { get; set; }
+    public string? Nationality { get; set; }
+    public string? ScopeKind { get; set; }
+    public string? ScopeId { get; set; }
+    public string UpdatedAt { get; set; } = "";
+}
+
+public sealed class HttpCacheRow
+{
+    public string Provider { get; set; } = "";
+    public string CacheKey { get; set; } = "";
+    public string Body { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
+public sealed class SyncCursorRow
+{
+    public string Source { get; set; } = "";
+    public string ScopeKind { get; set; } = "";
+    public string ScopeId { get; set; } = "";
+    public DateTimeOffset LastSyncAt { get; set; }
+}
+
+public static class AppSchema
 {
     public static void Ensure(AppDbContext db)
     {
         db.Database.EnsureCreated();
+        MigrateLegacyIdentities(db);
+        using var command = db.Database.GetDbConnection().CreateCommand();
+        var openedHere = db.Database.GetDbConnection().State != ConnectionState.Open;
+        if (openedHere)
+            db.Database.OpenConnection();
+        try
+        {
+            command.CommandText =
+                """
+                CREATE TABLE IF NOT EXISTS fm_players (
+                    ShortId INTEGER NOT NULL PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    BirthDate TEXT,
+                    Nationality TEXT,
+                    ClubShortId INTEGER,
+                    Position TEXT
+                );
+                CREATE TABLE IF NOT EXISTS player_matches (
+                    MatchKey TEXT NOT NULL PRIMARY KEY,
+                    Source TEXT NOT NULL,
+                    ExternalPlayerId TEXT NOT NULL,
+                    PlayerName TEXT NOT NULL,
+                    TransferDate TEXT,
+                    TransferType TEXT,
+                    FromApiId TEXT,
+                    FromApiName TEXT,
+                    ToApiId TEXT,
+                    ToApiName TEXT,
+                    FromFmShortId INTEGER,
+                    FromFmName TEXT,
+                    ToFmShortId INTEGER,
+                    ToFmName TEXT,
+                    FmPlayerShortId INTEGER,
+                    FmPlayerName TEXT,
+                    Score INTEGER NOT NULL,
+                    Status INTEGER NOT NULL,
+                    FactorsJson TEXT NOT NULL,
+                    CandidatesJson TEXT NOT NULL,
+                    BirthDate TEXT,
+                    Nationality TEXT,
+                    ScopeKind TEXT,
+                    ScopeId TEXT,
+                    UpdatedAt TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS ix_player_matches_source_status ON player_matches (Source, Status);
+                CREATE INDEX IF NOT EXISTS ix_player_matches_scope ON player_matches (ScopeKind, ScopeId);
+                CREATE TABLE IF NOT EXISTS http_cache (
+                    Provider TEXT NOT NULL,
+                    CacheKey TEXT NOT NULL,
+                    Body TEXT NOT NULL,
+                    ExpiresAt TEXT NOT NULL,
+                    PRIMARY KEY (Provider, CacheKey)
+                );
+                CREATE TABLE IF NOT EXISTS sync_cursors (
+                    Source TEXT NOT NULL,
+                    ScopeKind TEXT NOT NULL,
+                    ScopeId TEXT NOT NULL,
+                    LastSyncAt TEXT NOT NULL,
+                    PRIMARY KEY (Source, ScopeKind, ScopeId)
+                );
+                """;
+            command.ExecuteNonQuery();
+        }
+        finally
+        {
+            if (openedHere)
+                db.Database.CloseConnection();
+        }
+    }
+
+    private static void MigrateLegacyIdentities(AppDbContext db)
+    {
         var connection = db.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
         if (openedHere)
@@ -93,6 +259,11 @@ public static class PlayerIdentitySchema
     }
 }
 
+public static class PlayerIdentitySchema
+{
+    public static void Ensure(AppDbContext db) => AppSchema.Ensure(db);
+}
+
 public sealed class SqlitePlayerIdentityStore : IPlayerIdentityStore
 {
     private readonly AppDbContext _db;
@@ -137,6 +308,16 @@ public sealed class SqlitePlayerIdentityStore : IPlayerIdentityStore
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> DeleteAsync(string source, string externalPlayerId, CancellationToken cancellationToken)
+    {
+        var row = await _db.Identities.FindAsync([source, externalPlayerId], cancellationToken);
+        if (row is null)
+            return false;
+        _db.Identities.Remove(row);
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     private static PlayerIdentity ToDomain(PlayerIdentityRow row) =>

@@ -115,4 +115,34 @@ internal static class FootballJson
         var q = relative.IndexOf('?', StringComparison.Ordinal);
         return q < 0 ? relative : relative[..q];
     }
+
+    public static string CacheKey(string relative)
+    {
+        var q = relative.IndexOf('?', StringComparison.Ordinal);
+        if (q < 0)
+            return relative;
+
+        var path = relative[..q];
+        var query = relative[(q + 1)..];
+        var kept = new List<string>();
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = part.IndexOf('=');
+            var name = eq < 0 ? part : part[..eq];
+            if (IsSecretQueryName(name))
+                continue;
+            kept.Add(part);
+        }
+
+        kept.Sort(StringComparer.OrdinalIgnoreCase);
+        return kept.Count == 0 ? path : $"{path}?{string.Join('&', kept)}";
+    }
+
+    private static bool IsSecretQueryName(string name) =>
+        name.Equals("api_key", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("api_token", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("apikey", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("token", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("key", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("x-apisports-key", StringComparison.OrdinalIgnoreCase);
 }

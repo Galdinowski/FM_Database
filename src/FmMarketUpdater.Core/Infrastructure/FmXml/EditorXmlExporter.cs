@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using FmMarketUpdater.Core.Application;
 using FmMarketUpdater.Core.Domain;
@@ -37,7 +39,7 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
             xml.AppendLine($"\t\t\t\t<integer id=\"DBID\" value=\"{change.ToClub.ShortId}\"/>");
             xml.AppendLine("\t\t\t</record>");
             xml.AppendLine($"\t\t\t<integer id=\"version\" value=\"{FmEditorConstants.XmlVersion}\"/>");
-            xml.AppendLine($"\t\t\t<integer id=\"db_random_id\" value=\"{Random.Shared.Next(1, int.MaxValue)}\"/>");
+            xml.AppendLine($"\t\t\t<integer id=\"db_random_id\" value=\"{DeterministicRandomId(change, local)}\"/>");
             xml.AppendLine("\t\t\t<record id=\"odvl\">");
             xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.FromClub.LongId}\"/>");
             xml.AppendLine("\t\t\t</record>");
@@ -57,5 +59,13 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
         xml.AppendLine($"\t<string id=\"svvs\" value=\"{FmEditorConstants.Svvs}\"/>");
         xml.AppendLine("</record>");
         return xml.ToString();
+    }
+
+    internal static int DeterministicRandomId(ClubChange change, DateTimeOffset generatedAt)
+    {
+        var material = $"{change.Player.LongId}:{change.FromClub.LongId}:{change.ToClub.LongId}:{generatedAt:yyyyMMdd}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(material));
+        var value = BinaryPrimitives.ReadInt32BigEndian(hash.AsSpan(0, 4)) & 0x7fffffff;
+        return value == 0 ? 1 : value;
     }
 }

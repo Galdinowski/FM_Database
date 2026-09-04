@@ -16,16 +16,24 @@ public class PlayerIdentityBinderTests
     public void Bind_LegacyApiFootballId_DefaultsSource()
     {
         var identity = PlayerIdentityBinder.Bind(null, null, 42, 48043873, "Kolomuani");
-        Assert.Equal(FootballSources.ApiFootball, identity.Source);
-        Assert.Equal("42", identity.ExternalPlayerId);
-        Assert.Equal(48043873, identity.FmPlayerShortId);
+        identity.Source.Should().Be(FootballSources.ApiFootball);
+        identity.ExternalPlayerId.Should().Be("42");
+        identity.FmPlayerShortId.Should().Be(48043873);
+        identity.DisplayName.Should().Be("Kolomuani");
     }
 
     [Fact]
     public void Bind_RequiresExternalId()
     {
-        Assert.Throws<InvalidOperationException>(() =>
-            PlayerIdentityBinder.Bind("sportmonks", null, null, 1, null));
+        var act = () => PlayerIdentityBinder.Bind("sportmonks", null, null, 1, null);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*externalPlayerId*");
+    }
+
+    [Fact]
+    public void Bind_RejectsNonPositiveFmId()
+    {
+        var act = () => PlayerIdentityBinder.Bind("api-football", "1", null, 0, "X");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Unique ID*");
     }
 }
 
@@ -36,25 +44,48 @@ public class FootballDataRouterTests
     {
         var router = new FootballDataRouter(
         [
-            new FakeProvider(FootballSources.ApiFootball, configured: false),
-            new FakeProvider(FootballSources.Sportmonks, configured: true)
+            new RouterFakeProvider(FootballSources.ApiFootball, configured: false),
+            new RouterFakeProvider(FootballSources.Sportmonks, configured: true)
         ]);
 
-        Assert.Equal(FootballSources.Sportmonks, router.DefaultSource);
-        Assert.Equal(FootballSources.Sportmonks, router.Resolve(null).Source);
-        Assert.Equal(FootballSources.Sportmonks, router.Resolve("sportmonks").Source);
+        router.DefaultSource.Should().Be(FootballSources.Sportmonks);
+        router.Resolve(null).Source.Should().Be(FootballSources.Sportmonks);
+        router.Resolve("sportmonks").Source.Should().Be(FootballSources.Sportmonks);
     }
 
     [Fact]
     public void Resolve_UnknownSource_Throws()
     {
-        var router = new FootballDataRouter([new FakeProvider(FootballSources.ApiFootball, true)]);
-        Assert.Throws<InvalidOperationException>(() => router.Resolve("odds-api"));
+        var router = new FootballDataRouter([new RouterFakeProvider(FootballSources.ApiFootball, true)]);
+        var act = () => router.Resolve("odds-api");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*desconhecida*");
     }
 
-    private sealed class FakeProvider : IFootballDataProvider
+    [Fact]
+    public void Resolve_UnconfiguredSource_ThrowsMissingConfig()
     {
-        public FakeProvider(string source, bool configured)
+        var router = new FootballDataRouter([new RouterFakeProvider(FootballSources.ApiFootball, configured: false)]);
+        var act = () => router.Resolve("api-football");
+        act.Should().Throw<InvalidOperationException>().WithMessage("missing");
+    }
+
+    [Fact]
+    public void Describe_ListsPreferredOrder()
+    {
+        var router = new FootballDataRouter(
+        [
+            new RouterFakeProvider(FootballSources.Transfermarkt, true),
+            new RouterFakeProvider(FootballSources.ApiFootball, true)
+        ]);
+
+        router.Describe().Select(x => x.Source).Should().Equal(
+            FootballSources.ApiFootball,
+            FootballSources.Transfermarkt);
+    }
+
+    private sealed class RouterFakeProvider : IFootballDataProvider
+    {
+        public RouterFakeProvider(string source, bool configured)
         {
             Source = source;
             IsConfigured = configured;
@@ -113,13 +144,40 @@ public class ProviderParserTests
             ]
             """);
 
-        var transfers = provider.ParseTransfers(doc.RootElement);
-        var move = Assert.Single(transfers);
-        Assert.Equal(FootballSources.ApiFootball, move.Source);
-        Assert.Equal("276", move.PlayerExternalId);
-        Assert.Equal("Paris Saint Germain", move.To?.Name);
-        Assert.Equal("541", move.From?.ExternalId);
-        Assert.Equal(new DateOnly(2017, 8, 3), move.Date);
+        var move = provider.ParseTransfers(doc.RootElement).Should().ContainSingle().Subject;
+        move.Source.Should().Be(FootballSources.ApiFootball);
+        move.PlayerExternalId.Should().Be("276");
+        move.To!.Name.Should().Be("Paris Saint Germain");
+        move.From!.ExternalId.Should().Be("541");
+        move.Date.Should().Be(new DateOnly(2017, 8, 3));
+    }
+
+    [Fact]
+    public void ApiFootball_ParsesSquadPlayerBirthAndNation()
+    {
+        var provider = new ApiFootballProvider(
+            new HttpClient(),
+            Options.Create(new ApiFootballOptions { ApiKey = "x" }),
+            NullLogger<ApiFootballProvider>.Instance);
+        using var doc = JsonDocument.Parse(
+            """
+            [
+              {
+                "player": {
+                  "id": 276,
+                  "name": "Neymar",
+                  "nationality": "Brazil",
+                  "birth": { "date": "1992-02-05" }
+                },
+                "statistics": [{ "team": { "id": 85, "name": "Paris Saint Germain" } }]
+              }
+            ]
+            """);
+
+        var player = provider.ParseSquadPlayers(doc.RootElement).Should().ContainSingle().Subject;
+        player.BirthDate.Should().Be(new DateOnly(1992, 2, 5));
+        player.Nationality.Should().Be("Brazil");
+        player.TeamId.Should().Be("85");
     }
 
     [Fact]
@@ -147,12 +205,11 @@ public class ProviderParserTests
             }
             """);
 
-        var transfers = provider.ParseTransfers(doc.RootElement, null);
-        var move = Assert.Single(transfers);
-        Assert.Equal(FootballSources.Sportmonks, move.Source);
-        Assert.Equal("758", move.PlayerExternalId);
-        Assert.Equal("Rangers", move.From?.Name);
-        Assert.Equal("53", move.To?.ExternalId);
+        var move = provider.ParseTransfers(doc.RootElement, null).Should().ContainSingle().Subject;
+        move.Source.Should().Be(FootballSources.Sportmonks);
+        move.PlayerExternalId.Should().Be("758");
+        move.From!.Name.Should().Be("Rangers");
+        move.To!.ExternalId.Should().Be("53");
     }
 
     [Fact]
@@ -182,13 +239,12 @@ public class ProviderParserTests
             }
             """);
 
-        var transfers = provider.ParseTransfers(doc.RootElement);
-        var move = Assert.Single(transfers);
-        Assert.Equal("1001", move.PlayerExternalId);
-        Assert.Equal("Club A", move.From?.Name);
-        Assert.Equal("20", move.To?.ExternalId);
-        Assert.Equal("Owned Wholly", move.Type);
-        Assert.Equal(new DateOnly(2024, 8, 1), move.Date);
+        var move = provider.ParseTransfers(doc.RootElement).Should().ContainSingle().Subject;
+        move.PlayerExternalId.Should().Be("1001");
+        move.From!.Name.Should().Be("Club A");
+        move.To!.ExternalId.Should().Be("20");
+        move.Type.Should().Be("Owned Wholly");
+        move.Date.Should().Be(new DateOnly(2024, 8, 1));
     }
 
     [Fact]
@@ -215,13 +271,12 @@ public class ProviderParserTests
             }
             """);
 
-        var transfers = provider.ParsePlayerTransfers(doc.RootElement, "28003", "Lionel Messi");
-        var move = Assert.Single(transfers);
-        Assert.Equal(FootballSources.Transfermarkt, move.Source);
-        Assert.Equal("28003", move.PlayerExternalId);
-        Assert.Equal("FC Barcelona", move.From?.Name);
-        Assert.Equal("583", move.To?.ExternalId);
-        Assert.Equal(new DateOnly(2021, 8, 10), move.Date);
-        Assert.Equal("free transfer", move.Type);
+        var move = provider.ParsePlayerTransfers(doc.RootElement, "28003", "Lionel Messi").Should().ContainSingle().Subject;
+        move.Source.Should().Be(FootballSources.Transfermarkt);
+        move.PlayerExternalId.Should().Be("28003");
+        move.From!.Name.Should().Be("FC Barcelona");
+        move.To!.ExternalId.Should().Be("583");
+        move.Date.Should().Be(new DateOnly(2021, 8, 10));
+        move.Type.Should().Be("free transfer");
     }
 }

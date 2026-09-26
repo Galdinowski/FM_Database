@@ -36,7 +36,7 @@ FM_API
 │   └── FmMarketUpdater.Core.Tests   tests/FmMarketUpdater.Core.Tests/
 │
 ├── Integrações
-│   ├── API-Football / Sportmonks / iSports / Transfermarkt
+│   ├── API-Football / Bzzoiro / Sportmonks / iSports / Transfermarkt
 │   ├── FMME mapping                 Data/mapping + NOTICE.txt
 │   └── PGE XML (saída)              EditorXmlExporter
 │

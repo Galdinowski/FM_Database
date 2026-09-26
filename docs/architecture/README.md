@@ -31,6 +31,8 @@ Comece em [`AI_INDEX.md`](AI_INDEX.md).
 | Arquivo | Conteúdo |
 |---|---|
 | [00-system-overview.md](00-system-overview.md) | O que o sistema faz e o que não faz |
+| [../mapeamento.md](../mapeamento.md) | Como mapear jogadores e times na Revisão e na aba Mapear database |
+| [../database-map.md](../database-map.md) | Como a aba Mapear database lê o `fm.exe` e gera o XML |
 | [01-technology-stack.md](01-technology-stack.md) | Linguagens, pacotes, runtime |
 | [02-project-structure.md](02-project-structure.md) | Árvore e inventário |
 | [03-modules.md](03-modules.md) | Módulos e responsabilidades |

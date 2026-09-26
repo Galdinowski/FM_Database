@@ -6,9 +6,9 @@
 
 **FM26 Market Updater** é uma aplicação **local** que:
 
-1. Lê transferências de futebol em **providers** intercambiáveis (API-Football, Sportmonks, iSports, Transfermarkt wrapper). Só planos gratuitos / trial.
-2. Resolve nomes de clubes para Unique IDs do Football Manager via JSON copiado do **FMME**.
-3. Exige um vínculo manual (fonte + id externo) → Unique ID curto do FM (`player_identities`).
+1. Lê transferências de futebol em **providers** intercambiáveis (API-Football, Bzzoiro, Sportmonks, iSports, Transfermarkt wrapper). Só planos gratuitos / trial.
+2. Resolve nomes de clubes para Unique IDs do Football Manager. Na Revisão, via JSON copiado do **FMME** (`club.json`), com correção manual na ficha. No Mapear database, por nome completo ou curto lido na memória do `fm.exe`.
+3. Resolve o jogador da fonte para o Unique ID curto do FM. Na Revisão: catálogo `fm_players`, vínculo em `player_identities`, ou UID escrito na ficha; o XML desse ecrã só sai depois de Confirmar. No Mapear database: nome normalizado único, sem confirmação. Procedimento: [`../mapeamento.md`](../mapeamento.md).
 4. Gera **XML** no formato do Pre-Game Editor (PGE) FM26, só com mudanças de clube (`contract.club`).
 5. O utilizador importa o XML no PGE, grava FMF e carrega num **save novo**.
 
@@ -48,7 +48,8 @@ A solution `FmMarketUpdater.slnx` contém Api, Core e os dois projetos de teste.
 | Cache HTTP genérico / lastSync | Sim | SQLite `http_cache` + `sync_cursors`; iSports ainda cacheia o dump |
 | Confirmar / rejeitar match | Sim | `POST /matches/confirm`, `/matches/reject` |
 | Matching por nome/nascimento/nação/clube | Sim | `MatchScorer.ScorePlayer` + catálogo `fm_players` |
-| Vários providers de mercado | Sim | `IFootballDataRouter` + 4 adapters |
+| Mapear a database ao vivo e gerar XML | Sim | `POST /database/map`; ver [`../database-map.md`](../database-map.md) |
+| Vários providers de mercado | Sim | `IFootballDataRouter` + 5 adapters |
 
 ## Fronteira do sistema
 
@@ -61,7 +62,7 @@ A solution `FmMarketUpdater.slnx` contém Api, Core e os dois projetos de teste.
     ▼
 FmMarketUpdater.Api
     │
-    ├── FootballDataRouter → API-Football / Sportmonks / iSports / Transfermarkt
+    ├── FootballDataRouter → API-Football / Bzzoiro / Sportmonks / iSports / Transfermarkt
     ├── club.json (RAM)
     └── SQLite (identidades, fm_players, player_matches, http_cache, sync_cursors)
             │
@@ -82,10 +83,10 @@ FmMarketUpdater.Api
 
 **Entradas**
 
-- `source` + `teamId` / `playerId` da fonte escolhida
+- `source` + opcionalmente `teamId` / `playerId` da fonte escolhida (sem IDs = mercado atual)
 - Unique ID curto do FM (digitado na UI)
 - Opcionalmente lista de `ClubChange` em `POST /export/xml`
-- Chaves `ApiFootball:ApiKey`, `Sportmonks:ApiToken`, `ISports:ApiKey`; flag `Transfermarkt:Enabled`
+- Chaves `ApiFootball:ApiKey`, `Bzzoiro:ApiToken`, `Sportmonks:ApiToken`, `ISports:ApiKey`; flag `Transfermarkt:Enabled`
 
 **Saídas**
 

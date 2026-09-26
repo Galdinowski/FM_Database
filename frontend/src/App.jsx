@@ -1,309 +1,156 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy } from "react";
+import { BusyLabel, Skeleton } from "./components/Loading.jsx";
+import OfflinePanel from "./components/OfflinePanel.jsx";
+import { useBackend } from "./hooks/useBackend.js";
+import { useHashRoute } from "./hooks/useHashRoute.js";
+import { useHealth } from "./hooks/useHealth.js";
+import { useRequests } from "./hooks/useRequests.js";
 
-async function api(path, options) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
-    ...options
-  });
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!response.ok) throw new Error(data?.error ?? text ?? response.statusText);
-  return data;
-}
+const PAGES = [
+  {
+    id: "market",
+    label: "Mercado",
+    group: "flow",
+    hue: 178,
+    lede: "Três janelas de 2026: Europa (Big 5 + Portugal), mundo árabe (Arábia Saudita, Catar, EAU) e América do Sul (AFA + CBF). Clique numa janela para buscar esse intervalo na Bzzoiro. Time, liga e jogador filtram o que já está salvo.",
+    load: () => import("./pages/MarketPage.jsx")
+  },
+  {
+    id: "review",
+    label: "Revisão",
+    group: "flow",
+    hue: 68,
+    lede: "Sincroniza o mercado atual, um clube ou um jogador e pontua os candidatos do FM. Filtre os incompletos e, se um time não foi encontrado, escreva o nome dele como está na database. Nada entra no XML sem ser confirmado.",
+    load: () => import("./pages/ReviewPage.jsx")
+  },
+  {
+    id: "xml",
+    label: "Gerar XML",
+    group: "flow",
+    hue: 300,
+    lede: "Só movimentos confirmados entram no changeset. Importe o XML no Pre-Game Editor, salve o FMF e comece um save novo.",
+    load: () => import("./pages/XmlPage.jsx")
+  },
+  {
+    id: "database",
+    label: "Mapear database",
+    group: "tools",
+    hue: 238,
+    lede: "Com o Football Manager aberto e a database carregada, esta tela lê os jogadores na memória do fm.exe, busca as transferências recentes da fonte e gera o XML do Pre-Game Editor.",
+    load: () => import("./pages/DatabasePage.jsx")
+  },
+  {
+    id: "editor",
+    label: "Editor ao vivo",
+    group: "tools",
+    hue: 24,
+    lede: "Com um save aberto, pesquisa um clube e abre o plantel — principal, feminino, base ou time C — para editar o jogador direto na memória do fm.exe. Depois é só salvar o jogo.",
+    load: () => import("./pages/EditorPage.jsx")
+  },
+  {
+    id: "integrations",
+    label: "Integrações",
+    group: "tools",
+    hue: 142,
+    lede: "Várias fontes podem ficar ligadas ao mesmo tempo. Verde responde, amarelo espera chave, vermelho está configurado mas falhou. O limite mostrado é sempre o do plano gratuito.",
+    load: () => import("./pages/IntegrationsPage.jsx")
+  }
+];
+
+const PAGE_IDS = PAGES.map((page) => page.id);
+const VIEWS = Object.fromEntries(PAGES.map((page) => [page.id, lazy(page.load)]));
+const FLOW = PAGES.filter((page) => page.group === "flow");
+const TOOLS = PAGES.filter((page) => page.group === "tools");
 
 export default function App() {
-  const [tab, setTab] = useState("review");
+  const route = useHashRoute(PAGE_IDS, "market");
+  const backend = useBackend();
+  const offline = backend.status === "offline";
+  const health = useHealth(`${route}:${backend.status}`);
+  const requests = useRequests();
+  const current = offline ? undefined : requests.at(-1);
+  const page = PAGES.find((p) => p.id === route);
+  const View = VIEWS[route];
+  const step = FLOW.indexOf(page) + 1;
+  const badges = { review: health?.matchesReview, xml: health?.matchesConfirmed };
+
   return (
-    <div className="app">
-      <header className="masthead">
-        <div>
+    <div className="app" style={{ "--hue": page.hue }}>
+      <div className={current ? "progress is-active" : "progress"} aria-hidden="true" />
+      <aside className="sidebar">
+        <div className="brand">
           <p className="eyebrow">Pre-game editor · DB 2620</p>
-          <h1>FM26 Market Updater</h1>
+          <p className="brand-name">FM26 <span>Market Updater</span></p>
         </div>
-        <nav className="tabs">
-          <button className={tab === "review" ? "active" : ""} onClick={() => setTab("review")}>
-            Revisão
-          </button>
-          <button className={tab === "xml" ? "active" : ""} onClick={() => setTab("xml")}>
-            Gerar XML
-          </button>
+        <nav className="nav" aria-label="Seções">
+          <NavGroup title="Fluxo" pages={FLOW} route={route} badges={badges} rail />
+          <NavGroup title="Ferramentas" pages={TOOLS} route={route} badges={badges} />
         </nav>
-      </header>
-      {tab === "review" ? <ReviewPage /> : <XmlPage />}
+        <div className="sidebar-foot">
+          <p className={`connection connection-${backend.status}`}>
+            <span className="connection-dot" aria-hidden="true" />
+            {offline ? "API fora do ar" : backend.status === "online" ? "API conectada" : "Conectando à API…"}
+          </p>
+          {health && !offline ? (
+            <dl>
+              <div><dt>Jogadores FM</dt><dd>{health.fmPlayers}</dd></div>
+              <div><dt>Clubes</dt><dd>{health.clubs}</dd></div>
+              <div><dt>Nações</dt><dd>{health.nations}</dd></div>
+            </dl>
+          ) : null}
+        </div>
+      </aside>
+
+      <main className="main">
+        <header className="page-head">
+          <div className="page-head-top">
+            <p className="eyebrow">{step ? `Passo ${step} de ${FLOW.length}` : "Ferramenta"}</p>
+            {current ? (
+              <span className="activity" key={current.id}>
+                <BusyLabel label={requests.length > 1 ? `${current.label} (+${requests.length - 1})` : current.label} startedAt={current.startedAt} />
+              </span>
+            ) : null}
+          </div>
+          <h1>{page.label}</h1>
+          <p className="lede">{page.lede}</p>
+        </header>
+        {offline ? (
+          <OfflinePanel checking={backend.checking} onRetry={backend.retry} />
+        ) : (
+          <Suspense fallback={<Skeleton count={4} label="Abrindo a página" />}>
+            <View />
+          </Suspense>
+        )}
+      </main>
     </div>
   );
 }
 
-function useProviders() {
-  const [providers, setProviders] = useState([]);
-  const [source, setSource] = useState("");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api("/providers")
-      .then((data) => {
-        const list = data.providers ?? [];
-        setProviders(list);
-        const firstConfigured = list.find((p) => p.configured)?.source ?? data.defaultSource ?? "";
-        setSource(firstConfigured);
-      })
-      .catch((ex) => setError(ex.message));
-  }, []);
-
-  const selected = providers.find((p) => p.source === source);
-  return { providers, source, setSource, selected, error };
-}
-
-function SourcePicker({ providers, source, setSource, selected }) {
+function NavGroup({ title, pages, route, badges, rail = false }) {
   return (
-    <>
-      <select value={source} onChange={(e) => setSource(e.target.value)}>
-        {providers.length === 0 ? <option value="">Nenhuma fonte</option> : null}
-        {providers.map((p) => (
-          <option key={p.source} value={p.source} disabled={!p.configured}>
-            {p.displayName}{p.configured ? "" : " (sem chave)"}
-          </option>
-        ))}
-      </select>
-      {selected ? <p className="note warn">{selected.freeTierNote}</p> : null}
-    </>
-  );
-}
-
-function stampClass(status) {
-  const key = (status ?? "").toLowerCase();
-  if (key === "confirmed") return "confirmed";
-  if (key === "rejected") return "rejected";
-  if (key === "nomatch") return "nomatch";
-  return "review";
-}
-
-function stampLabel(status) {
-  if (status === "Confirmed") return "Confirmado";
-  if (status === "Rejected") return "Rejeitado";
-  if (status === "NoMatch") return "Sem match";
-  return "Revisão";
-}
-
-function ReviewPage() {
-  const { providers, source, setSource, selected, error: providerError } = useProviders();
-  const [teamId, setTeamId] = useState("50");
-  const [playerApiId, setPlayerApiId] = useState("");
-  const [force, setForce] = useState(false);
-  const [items, setItems] = useState([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function load() {
-    setError("");
-    setBusy(true);
-    try {
-      const body = playerApiId
-        ? { source, playerId: playerApiId, force }
-        : { source, teamId, force };
-      const data = await api("/sync/transfers", {
-        method: "POST",
-        body: JSON.stringify(body)
-      });
-      setItems(data.items ?? []);
-    } catch (ex) {
-      setError(ex.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function decide(path, body) {
-    setError("");
-    const updated = await api(path, { method: "POST", body: JSON.stringify(body) });
-    setItems((current) => current.map((item) => (item.matchKey === updated.matchKey ? updated : item)));
-  }
-
-  return (
-    <section>
-      <p className="lede">
-        Sincroniza transferências, pontua candidatos FM e deixa cada movimento em revisão.
-        Nada entra no XML sem o carimbo de confirmar.
-      </p>
-      <div className="toolbar">
-        <SourcePicker providers={providers} source={source} setSource={setSource} selected={selected} />
-      </div>
-      <div className="row">
-        <input value={teamId} onChange={(e) => setTeamId(e.target.value)} placeholder="teamId da fonte" />
-        <input value={playerApiId} onChange={(e) => setPlayerApiId(e.target.value)} placeholder="playerId (opcional)" />
-        <label className="note">
-          <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-          {" "}Forçar pedido HTTP
-        </label>
-        <button onClick={load} disabled={busy}>{busy ? "A sincronizar…" : "Sincronizar"}</button>
-      </div>
-      {providerError || error ? <p className="err">{providerError || error}</p> : null}
-      {items.length === 0 ? (
-        <p className="empty">Ainda não há talões. Sincroniza um clube ou um jogador.</p>
-      ) : (
-        <div className="slips">
-          {items.map((item) => (
-            <MatchSlip key={item.matchKey} item={item} onDecide={decide} onError={setError} />
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function MatchSlip({ item, onDecide, onError }) {
-  const [fmId, setFmId] = useState(item.fmPlayerId ? String(item.fmPlayerId) : "");
-
-  async function bind() {
-    if (!fmId) {
-      onError("Informa o Unique ID curto do FM neste talão.");
-      return;
-    }
-    try {
-      await onDecide("/matches/bind", {
-        matchKey: item.matchKey,
-        fmPlayerShortId: Number(fmId),
-        displayName: item.player
-      });
-    } catch (ex) {
-      onError(ex.message);
-    }
-  }
-
-  return (
-    <article className="slip">
-      <div className="pane">
-        <p className="kicker">{item.source} · {item.date ?? "sem data"}</p>
-        <h2 className="player-name">{item.player}</h2>
-        <p className="move">{item.fromApi ?? "?"} → {item.toApi ?? "?"}</p>
-        <p className="meta">{item.type ?? "transfer"} · API {item.playerApiId}</p>
-      </div>
-      <div className="score">
-        <strong>{item.matchScore}</strong>
-        <span>{item.candidates?.length ?? 0} cand.</span>
-        <span className={`stamp ${stampClass(item.matchStatus)}`}>{stampLabel(item.matchStatus)}</span>
-      </div>
-      <div className="pane fm">
-        <p className="kicker">Lado FM</p>
-        <p className="uid">UID {item.fmPlayerId ?? "—"} {item.fmPlayerName ? `· ${item.fmPlayerName}` : ""}</p>
-        <p className="move">
-          {item.fromFmId ?? "?"} → {item.toFmId ?? "?"}
-          <br />
-          {item.fromFm ?? "clube por resolver"} → {item.toFm ?? "clube por resolver"}
-        </p>
-        <ul className="factors">
-          {(item.factors ?? []).map((f) => (
-            <li key={`${f.name}-${f.detail}`}>{f.name}: {f.detail}</li>
-          ))}
-        </ul>
-        {item.matchStatus !== "Confirmed" && item.matchStatus !== "Rejected" ? (
-          <div className="actions">
-            <input
-              value={fmId}
-              onChange={(e) => setFmId(e.target.value)}
-              placeholder="FM Unique ID"
-            />
-            <button onClick={bind}>Vincular UID</button>
-            <button className="confirm" onClick={() => onDecide("/matches/confirm", { matchKey: item.matchKey }).catch((ex) => onError(ex.message))}>
-              Confirmar
-            </button>
-            <button className="reject" onClick={() => onDecide("/matches/reject", { matchKey: item.matchKey }).catch((ex) => onError(ex.message))}>
-              Rejeitar
-            </button>
-          </div>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
-function XmlPage() {
-  const { providers, source, setSource, selected, error: providerError } = useProviders();
-  const [result, setResult] = useState(null);
-  const [pathInfo, setPathInfo] = useState(null);
-  const [error, setError] = useState("");
-  const xmlCount = useMemo(
-    () => result?.xml?.match(/<record>/g)?.length ?? 0,
-    [result]
-  );
-
-  useEffect(() => {
-    api("/paths").then(setPathInfo).catch(() => {});
-  }, []);
-
-  async function generate() {
-    setError("");
-    try {
-      const data = await api("/export/confirmed", {
-        method: "POST",
-        body: JSON.stringify({ source })
-      });
-      setResult(data);
-    } catch (ex) {
-      setError(ex.message);
-    }
-  }
-
-  function download() {
-    if (!result?.xml) return;
-    const blob = new Blob([result.xml], { type: "application/xml" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "fm26-transfers.xml";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  return (
-    <section>
-      <p className="lede">
-        Só movimentos confirmados entram no changeset. Importa o XML no Pre-Game Editor, grava FMF e abre um save novo.
-      </p>
-      <div className="toolbar">
-        <SourcePicker providers={providers} source={source} setSource={setSource} selected={selected} />
-      </div>
-      <div className="row">
-        <button onClick={generate}>Gerar XML confirmado</button>
-        <button onClick={download} disabled={!result?.xml}>Descarregar XML</button>
-      </div>
-      {pathInfo?.suggested ? (
-        <p className="note">
-          Pasta de editor data {pathInfo.suggestedExists ? "encontrada" : "sugerida"}:{" "}
-          <span className="uid">{pathInfo.suggested}</span>
-        </p>
-      ) : null}
-      {providerError || error ? <p className="err">{providerError || error}</p> : null}
-      {result ? (
-        <p className="note">
-          Exportáveis: <span className="ok">{result.exported}</span> ·
-          Fora do XML: <span className="warn">{result.skipped}</span> ·
-          Tags record: {xmlCount}
-        </p>
-      ) : null}
-      {result?.items?.length ? (
-        <table className="changeset">
-          <thead>
-            <tr>
-              <th>Jogador</th>
-              <th>FM</th>
-              <th>Clubes</th>
-              <th>Estado</th>
-            </tr>
-          </thead>
-          <tbody>
-            {result.items.map((item) => (
-              <tr key={item.matchKey ?? `${item.playerApiId}-${item.date}`}>
-                <td>{item.player}</td>
-                <td className="uid">{item.fmPlayerId ?? "—"}</td>
-                <td>{item.fromFm ?? "?"} → {item.toFm ?? "?"}</td>
-                <td>{item.willExport ? "no XML" : item.matchStatus}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      {result?.xml ? <pre className="xml">{result.xml}</pre> : <p className="empty">Nada confirmado para exportar. Confirma talões no outro ecrã.</p>}
-    </section>
+    <div className="nav-group">
+      <p className="nav-title">{title}</p>
+      <ol className={rail ? "nav-list nav-rail" : "nav-list"}>
+        {pages.map((page) => {
+          const badge = badges[page.id];
+          return (
+            <li key={page.id}>
+              <a
+                href={`#${page.id}`}
+                className="nav-link"
+                style={{ "--item-hue": page.hue }}
+                aria-current={route === page.id ? "page" : undefined}
+                onPointerEnter={page.load}
+                onFocus={page.load}
+              >
+                <span className="nav-dot" aria-hidden="true" />
+                <span className="nav-label">{page.label}</span>
+                {badge ? <span className="nav-badge" title="Movimentos nesta etapa">{badge}</span> : null}
+              </a>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

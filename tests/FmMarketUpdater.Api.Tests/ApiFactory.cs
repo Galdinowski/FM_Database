@@ -19,11 +19,23 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("Sqlite:DataSource", DbPath);
+        builder.UseSetting("ApiFootball:ApiKey", "");
+        builder.UseSetting("Bzzoiro:ApiToken", "");
+        builder.UseSetting("Transfermarkt:Enabled", "false");
         builder.ConfigureAppConfiguration((_, config) =>
         {
+            for (var i = config.Sources.Count - 1; i >= 0; i--)
+            {
+                if (config.Sources[i].GetType().Name.Contains("UserSecrets", StringComparison.Ordinal))
+                    config.Sources.RemoveAt(i);
+            }
+
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Sqlite:DataSource"] = DbPath
+                ["Sqlite:DataSource"] = DbPath,
+                ["ApiFootball:ApiKey"] = "",
+                ["Bzzoiro:ApiToken"] = "",
+                ["Transfermarkt:Enabled"] = "false"
             });
         });
         builder.ConfigureTestServices(services =>
@@ -62,6 +74,7 @@ public sealed class StubFootballProvider : IFootballDataProvider
     public string DisplayName => "API-Football";
     public bool OfficialApi => true;
     public bool IsConfigured => true;
+    public bool SupportsLatestTransfers => true;
     public string FreeTierNote => "test stub";
     public IReadOnlyList<string> Endpoints => ["GET /transfers?team="];
     public string MissingConfigMessage => "missing";
@@ -90,4 +103,7 @@ public sealed class StubFootballProvider : IFootballDataProvider
 
     public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByPlayerAsync(string playerId, CancellationToken cancellationToken) =>
         GetTransfersByTeamAsync(playerId, cancellationToken);
+
+    public Task<IReadOnlyList<ExternalTransfer>> GetLatestTransfersAsync(CancellationToken cancellationToken) =>
+        GetTransfersByTeamAsync("latest", cancellationToken);
 }

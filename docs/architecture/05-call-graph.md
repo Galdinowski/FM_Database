@@ -50,8 +50,23 @@ Startup: `AddFmMarketUpdater` → `PlayerIdentitySchema.Ensure` (EnsureCreated +
 | POST | `/export/xml` | IEditorXmlExporter |
 | POST | `/export/confirmed` | ITransferExportService (só Confirmed) |
 | POST | `/export/from-transfers` | sync + export; XML só confirmados |
+| POST | `/database/map` | `IDatabaseMapService` → leitura de `fm.exe` + transferências recentes + XML |
 
 ---
+
+## Fluxo A0 — Mapear database
+
+```text
+DatabasePage
+  → POST /database/map { source }
+      → DatabaseMapService.MapAsync
+          → FmLiveDatabaseReader.Read (OpenProcess 0x1410, game_plugin.dll)
+          → TransferSearchService.SearchAsync (feed atual, sem filtro)
+          → DatabaseMapJoiner.Join (nome único + IClubCatalog)
+          → EditorXmlExporter.ExportClubChanges
+```
+
+Não grava `player_matches`. Documento: [`../database-map.md`](../database-map.md).
 
 ## Fluxo A — Revisão na UI (principal)
 

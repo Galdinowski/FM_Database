@@ -13,6 +13,8 @@ public sealed class AppDbContext : DbContext
 
     public DbSet<PlayerIdentityRow> Identities => Set<PlayerIdentityRow>();
     public DbSet<FmPlayerRow> Players => Set<FmPlayerRow>();
+    public DbSet<FmClubRow> Clubs => Set<FmClubRow>();
+    public DbSet<FmImportBatchRow> ImportBatches => Set<FmImportBatchRow>();
     public DbSet<PlayerMatchRow> Matches => Set<PlayerMatchRow>();
     public DbSet<HttpCacheRow> HttpCache => Set<HttpCacheRow>();
     public DbSet<SyncCursorRow> SyncCursors => Set<SyncCursorRow>();
@@ -33,8 +35,36 @@ public sealed class AppDbContext : DbContext
             entity.ToTable("fm_players");
             entity.HasKey(x => x.ShortId);
             entity.Property(x => x.Name).HasMaxLength(200);
+            entity.Property(x => x.NormalizedName).HasMaxLength(200);
             entity.Property(x => x.Nationality).HasMaxLength(80);
             entity.Property(x => x.Position).HasMaxLength(40);
+            entity.Property(x => x.ClubName).HasMaxLength(200);
+            entity.Property(x => x.Source).HasMaxLength(40);
+            entity.Property(x => x.SourceUrl).HasMaxLength(400);
+            entity.HasIndex(x => x.NormalizedName);
+        });
+
+        modelBuilder.Entity<FmClubRow>(entity =>
+        {
+            entity.ToTable("fm_clubs");
+            entity.HasKey(x => x.FmUid);
+            entity.Property(x => x.Name).HasMaxLength(200);
+            entity.Property(x => x.NormalizedName).HasMaxLength(200);
+            entity.Property(x => x.Country).HasMaxLength(80);
+            entity.Property(x => x.City).HasMaxLength(80);
+            entity.Property(x => x.CompetitionName).HasMaxLength(200);
+            entity.Property(x => x.Source).HasMaxLength(40);
+            entity.Property(x => x.SourceUrl).HasMaxLength(400);
+            entity.HasIndex(x => x.NormalizedName);
+        });
+
+        modelBuilder.Entity<FmImportBatchRow>(entity =>
+        {
+            entity.ToTable("fm_import_batches");
+            entity.HasKey(x => x.ImportId);
+            entity.Property(x => x.Source).HasMaxLength(40);
+            entity.Property(x => x.FileName).HasMaxLength(260);
+            entity.Property(x => x.ErrorMessage).HasMaxLength(1000);
         });
 
         modelBuilder.Entity<PlayerMatchRow>(entity =>
@@ -81,6 +111,50 @@ public sealed class FmPlayerRow
     public string? Nationality { get; set; }
     public long? ClubShortId { get; set; }
     public string? Position { get; set; }
+    public string? NormalizedName { get; set; }
+    public string? ClubName { get; set; }
+    public string? Source { get; set; }
+    public string? SourceUrl { get; set; }
+    public DateTimeOffset? CreatedAt { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public DateTimeOffset? LastSeenAt { get; set; }
+    public Guid? ImportBatchId { get; set; }
+}
+
+public sealed class FmClubRow
+{
+    public long FmUid { get; set; }
+    public string Name { get; set; } = "";
+    public string NormalizedName { get; set; } = "";
+    public string? Country { get; set; }
+    public string? City { get; set; }
+    public string? CompetitionName { get; set; }
+    public long? CompetitionFmUid { get; set; }
+    public string Source { get; set; } = FootballSources.Fmme;
+    public string? SourceUrl { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public Guid? ImportBatchId { get; set; }
+}
+
+public sealed class FmImportBatchRow
+{
+    public Guid ImportId { get; set; }
+    public string Source { get; set; } = "";
+    public int EntityType { get; set; }
+    public int Status { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public int TotalRecords { get; set; }
+    public int ProcessedRecords { get; set; }
+    public int InsertedRecords { get; set; }
+    public int UpdatedRecords { get; set; }
+    public int SkippedRecords { get; set; }
+    public int FailedRecords { get; set; }
+    public int CheckpointOffset { get; set; }
+    public string? ErrorMessage { get; set; }
+    public string? FileName { get; set; }
 }
 
 public sealed class PlayerMatchRow
@@ -148,7 +222,47 @@ public static class AppSchema
                     BirthDate TEXT,
                     Nationality TEXT,
                     ClubShortId INTEGER,
-                    Position TEXT
+                    Position TEXT,
+                    NormalizedName TEXT,
+                    ClubName TEXT,
+                    Source TEXT,
+                    SourceUrl TEXT,
+                    CreatedAt TEXT,
+                    UpdatedAt TEXT,
+                    LastSeenAt TEXT,
+                    ImportBatchId TEXT
+                );
+                CREATE TABLE IF NOT EXISTS fm_clubs (
+                    FmUid INTEGER NOT NULL PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    NormalizedName TEXT NOT NULL,
+                    Country TEXT,
+                    City TEXT,
+                    CompetitionName TEXT,
+                    CompetitionFmUid INTEGER,
+                    Source TEXT NOT NULL,
+                    SourceUrl TEXT,
+                    CreatedAt TEXT NOT NULL,
+                    UpdatedAt TEXT NOT NULL,
+                    LastSeenAt TEXT NOT NULL,
+                    ImportBatchId TEXT
+                );
+                CREATE TABLE IF NOT EXISTS fm_import_batches (
+                    ImportId TEXT NOT NULL PRIMARY KEY,
+                    Source TEXT NOT NULL,
+                    EntityType INTEGER NOT NULL,
+                    Status INTEGER NOT NULL,
+                    StartedAt TEXT NOT NULL,
+                    CompletedAt TEXT,
+                    TotalRecords INTEGER NOT NULL,
+                    ProcessedRecords INTEGER NOT NULL,
+                    InsertedRecords INTEGER NOT NULL,
+                    UpdatedRecords INTEGER NOT NULL,
+                    SkippedRecords INTEGER NOT NULL,
+                    FailedRecords INTEGER NOT NULL,
+                    CheckpointOffset INTEGER NOT NULL,
+                    ErrorMessage TEXT,
+                    FileName TEXT
                 );
                 CREATE TABLE IF NOT EXISTS player_matches (
                     MatchKey TEXT NOT NULL PRIMARY KEY,
@@ -177,8 +291,6 @@ public static class AppSchema
                     ScopeId TEXT,
                     UpdatedAt TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS ix_player_matches_source_status ON player_matches (Source, Status);
-                CREATE INDEX IF NOT EXISTS ix_player_matches_scope ON player_matches (ScopeKind, ScopeId);
                 CREATE TABLE IF NOT EXISTS http_cache (
                     Provider TEXT NOT NULL,
                     CacheKey TEXT NOT NULL,
@@ -193,6 +305,44 @@ public static class AppSchema
                     LastSyncAt TEXT NOT NULL,
                     PRIMARY KEY (Source, ScopeKind, ScopeId)
                 );
+                CREATE TABLE IF NOT EXISTS transfer_snapshots (
+                    Source TEXT NOT NULL PRIMARY KEY,
+                    DateFrom TEXT NOT NULL,
+                    DateTo TEXT NOT NULL,
+                    FetchedAt TEXT NOT NULL,
+                    Payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS transfer_snapshot_items (
+                    Source TEXT NOT NULL,
+                    RowId INTEGER NOT NULL,
+                    TransferDate TEXT,
+                    PlayerName TEXT NOT NULL,
+                    PlayerNameNorm TEXT NOT NULL,
+                    PlayerExternalId TEXT NOT NULL,
+                    FromName TEXT,
+                    FromNameNorm TEXT NOT NULL,
+                    FromId TEXT,
+                    ToName TEXT,
+                    ToNameNorm TEXT NOT NULL,
+                    ToId TEXT,
+                    LeagueName TEXT,
+                    LeagueNameNorm TEXT NOT NULL,
+                    LeagueId TEXT,
+                    Type TEXT,
+                    FeeEur INTEGER,
+                    FeeText TEXT,
+                    PRIMARY KEY (Source, RowId)
+                );
+                CREATE INDEX IF NOT EXISTS ix_snapshot_items_date ON transfer_snapshot_items (Source, TransferDate);
+                """;
+            command.ExecuteNonQuery();
+            EnsurePlayerCatalogColumns(command);
+            command.CommandText =
+                """
+                CREATE INDEX IF NOT EXISTS ix_fm_players_normalized_name ON fm_players (NormalizedName);
+                CREATE INDEX IF NOT EXISTS ix_fm_clubs_normalized_name ON fm_clubs (NormalizedName);
+                CREATE INDEX IF NOT EXISTS ix_player_matches_source_status ON player_matches (Source, Status);
+                CREATE INDEX IF NOT EXISTS ix_player_matches_scope ON player_matches (ScopeKind, ScopeId);
                 """;
             command.ExecuteNonQuery();
         }
@@ -201,6 +351,39 @@ public static class AppSchema
             if (openedHere)
                 db.Database.CloseConnection();
         }
+    }
+
+    private static void EnsurePlayerCatalogColumns(IDbCommand command)
+    {
+        EnsureColumn(command, "fm_players", "NormalizedName", "TEXT");
+        EnsureColumn(command, "fm_players", "ClubName", "TEXT");
+        EnsureColumn(command, "fm_players", "Source", "TEXT");
+        EnsureColumn(command, "fm_players", "SourceUrl", "TEXT");
+        EnsureColumn(command, "fm_players", "CreatedAt", "TEXT");
+        EnsureColumn(command, "fm_players", "UpdatedAt", "TEXT");
+        EnsureColumn(command, "fm_players", "LastSeenAt", "TEXT");
+        EnsureColumn(command, "fm_players", "ImportBatchId", "TEXT");
+    }
+
+    private static void EnsureColumn(IDbCommand command, string table, string column, string definition)
+    {
+        command.CommandText = $"PRAGMA table_info({table})";
+        using var reader = command.ExecuteReader();
+        var exists = false;
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+            {
+                exists = true;
+                break;
+            }
+        }
+
+        reader.Dispose();
+        if (exists)
+            return;
+        command.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
+        command.ExecuteNonQuery();
     }
 
     private static void MigrateLegacyIdentities(AppDbContext db)

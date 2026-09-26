@@ -14,6 +14,7 @@
 | ResilientHttp | Infra | Http | Retry/gate | `ResilientHttp.cs` |
 | JsonNameMapCatalog | Adapter | Mapping | Catálogo JSON | `JsonNameMapCatalog.cs` |
 | ApiFootballProvider | Adapter | ApiFootball | HTTP | `ApiFootballProvider.cs` |
+| BzzoiroProvider | Adapter | Bzzoiro | HTTP free + feed atual | `BzzoiroProvider.cs` |
 | SportmonksProvider | Adapter | Sportmonks | HTTP Free | `SportmonksProvider.cs` |
 | ISportsProvider | Adapter | ISports | HTTP trial | `ISportsProvider.cs` |
 | TransfermarktProvider | Adapter | Transfermarkt | HTTP wrapper | `TransfermarktProvider.cs` |

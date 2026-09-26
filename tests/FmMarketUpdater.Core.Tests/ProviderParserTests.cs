@@ -2,8 +2,7 @@ using System.Text.Json;
 using FmMarketUpdater.Core.Application;
 using FmMarketUpdater.Core.Domain;
 using FmMarketUpdater.Core.Infrastructure.ApiFootball;
-using FmMarketUpdater.Core.Infrastructure.ISports;
-using FmMarketUpdater.Core.Infrastructure.Sportmonks;
+using FmMarketUpdater.Core.Infrastructure.Bzzoiro;
 using FmMarketUpdater.Core.Infrastructure.Transfermarkt;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -25,7 +24,7 @@ public class PlayerIdentityBinderTests
     [Fact]
     public void Bind_RequiresExternalId()
     {
-        var act = () => PlayerIdentityBinder.Bind("sportmonks", null, null, 1, null);
+        var act = () => PlayerIdentityBinder.Bind("bzzoiro", null, null, 1, null);
         act.Should().Throw<InvalidOperationException>().WithMessage("*externalPlayerId*");
     }
 
@@ -45,12 +44,35 @@ public class FootballDataRouterTests
         var router = new FootballDataRouter(
         [
             new RouterFakeProvider(FootballSources.ApiFootball, configured: false),
-            new RouterFakeProvider(FootballSources.Sportmonks, configured: true)
+            new RouterFakeProvider(FootballSources.Bzzoiro, configured: true)
         ]);
 
-        router.DefaultSource.Should().Be(FootballSources.Sportmonks);
-        router.Resolve(null).Source.Should().Be(FootballSources.Sportmonks);
-        router.Resolve("sportmonks").Source.Should().Be(FootballSources.Sportmonks);
+        router.DefaultSource.Should().Be(FootballSources.Bzzoiro);
+        router.Resolve(null).Source.Should().Be(FootballSources.Bzzoiro);
+        router.Resolve("bzzoiro").Source.Should().Be(FootballSources.Bzzoiro);
+    }
+
+    [Fact]
+    public void DefaultLatestSource_SkipsProvidersWithoutGlobalFeed()
+    {
+        var router = new FootballDataRouter(
+        [
+            new FakeFootballProvider(source: FootballSources.ApiFootball, supportsLatestTransfers: false),
+            new FakeFootballProvider(source: FootballSources.Bzzoiro)
+        ]);
+
+        router.DefaultSource.Should().Be(FootballSources.ApiFootball);
+        router.DefaultLatestSource.Should().Be(FootballSources.Bzzoiro);
+    }
+
+    [Fact]
+    public void DefaultLatestSource_ThrowsWhenNoneHaveGlobalFeed()
+    {
+        var router = new FootballDataRouter(
+            [new FakeFootballProvider(source: FootballSources.ApiFootball, supportsLatestTransfers: false)]);
+
+        var act = () => router.DefaultLatestSource;
+        act.Should().Throw<InvalidOperationException>().WithMessage("*feed global*");
     }
 
     [Fact]
@@ -95,6 +117,7 @@ public class FootballDataRouterTests
         public string DisplayName => Source;
         public bool OfficialApi => true;
         public bool IsConfigured { get; }
+        public bool SupportsLatestTransfers => false;
         public string FreeTierNote => "test";
         public IReadOnlyList<string> Endpoints => [];
         public string MissingConfigMessage => "missing";
@@ -112,6 +135,9 @@ public class FootballDataRouterTests
             Task.FromResult<IReadOnlyList<ExternalTransfer>>([]);
 
         public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByPlayerAsync(string playerId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ExternalTransfer>>([]);
+
+        public Task<IReadOnlyList<ExternalTransfer>> GetLatestTransfersAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ExternalTransfer>>([]);
     }
 }
@@ -181,73 +207,6 @@ public class ProviderParserTests
     }
 
     [Fact]
-    public void Sportmonks_ParsesCompletedTransfer()
-    {
-        var provider = new SportmonksProvider(
-            new HttpClient(),
-            Options.Create(new SportmonksOptions { ApiToken = "x" }),
-            NullLogger<SportmonksProvider>.Instance);
-        using var doc = JsonDocument.Parse(
-            """
-            {
-              "data": [
-                {
-                  "player_id": 758,
-                  "from_team_id": 62,
-                  "to_team_id": 53,
-                  "date": "2024-07-01",
-                  "completed": true,
-                  "player": { "id": 758, "display_name": "James Tavernier" },
-                  "fromTeam": { "id": 62, "name": "Rangers" },
-                  "toTeam": { "id": 53, "name": "Celtic" }
-                }
-              ]
-            }
-            """);
-
-        var move = provider.ParseTransfers(doc.RootElement, null).Should().ContainSingle().Subject;
-        move.Source.Should().Be(FootballSources.Sportmonks);
-        move.PlayerExternalId.Should().Be("758");
-        move.From!.Name.Should().Be("Rangers");
-        move.To!.ExternalId.Should().Be("53");
-    }
-
-    [Fact]
-    public void ISports_ParsesEnvelope()
-    {
-        var provider = new ISportsProvider(
-            new HttpClient(),
-            Options.Create(new ISportsOptions { ApiKey = "x" }),
-            NullLogger<ISportsProvider>.Instance);
-        using var doc = JsonDocument.Parse(
-            """
-            {
-              "code": 0,
-              "message": "success",
-              "data": [
-                {
-                  "playerId": "1001",
-                  "playerName": "Test Player",
-                  "fromTeamId": "10",
-                  "fromTeam": "Club A",
-                  "toTeamId": "20",
-                  "toTeam": "Club B",
-                  "transferTime": 1722470400,
-                  "type": "Owned Wholly"
-                }
-              ]
-            }
-            """);
-
-        var move = provider.ParseTransfers(doc.RootElement).Should().ContainSingle().Subject;
-        move.PlayerExternalId.Should().Be("1001");
-        move.From!.Name.Should().Be("Club A");
-        move.To!.ExternalId.Should().Be("20");
-        move.Type.Should().Be("Owned Wholly");
-        move.Date.Should().Be(new DateOnly(2024, 8, 1));
-    }
-
-    [Fact]
     public void Transfermarkt_ParsesPlayerTransfers()
     {
         var provider = new TransfermarktProvider(
@@ -278,5 +237,158 @@ public class ProviderParserTests
         move.To!.ExternalId.Should().Be("583");
         move.Date.Should().Be(new DateOnly(2021, 8, 10));
         move.Type.Should().Be("free transfer");
+    }
+
+    [Fact]
+    public void Bzzoiro_ParsesLatestTransfersEnvelope()
+    {
+        var provider = new BzzoiroProvider(
+            new HttpClient(),
+            Options.Create(new BzzoiroOptions { ApiToken = "x" }),
+            NullLogger<BzzoiroProvider>.Instance);
+        using var doc = JsonDocument.Parse(
+            """
+            {
+              "count": 1,
+              "results": [
+                {
+                  "date": "2026-08-15",
+                  "type": "permanent",
+                  "player": { "id": 12994, "name": "Lionel Messi" },
+                  "from_team": { "id": 1, "name": "Barcelona" },
+                  "to_team": { "id": 2953, "name": "Inter Miami" },
+                  "league": { "id": 8, "name": "MLS" }
+                }
+              ]
+            }
+            """);
+
+        var move = provider.ParseTransfers(doc.RootElement).Should().ContainSingle().Subject;
+        move.Source.Should().Be(FootballSources.Bzzoiro);
+        move.PlayerExternalId.Should().Be("12994");
+        move.PlayerName.Should().Be("Lionel Messi");
+        move.From!.Name.Should().Be("Barcelona");
+        move.To!.ExternalId.Should().Be("2953");
+        move.Date.Should().Be(new DateOnly(2026, 8, 15));
+        move.Type.Should().Be("permanent");
+        move.LeagueName.Should().Be("MLS");
+    }
+
+    [Fact]
+    public void Bzzoiro_ParsesFlatLiveTransferShape()
+    {
+        var provider = new BzzoiroProvider(
+            new HttpClient(),
+            Options.Create(new BzzoiroOptions { ApiToken = "x" }),
+            NullLogger<BzzoiroProvider>.Instance);
+        using var doc = JsonDocument.Parse(
+            """
+            {
+              "count": 1,
+              "results": [
+                {
+                  "transfer_date": "2026-09-09",
+                  "transfer_type": 2,
+                  "player": { "id": 63895, "name": "Andrei Ionica" },
+                  "from_team_id": null,
+                  "from_team_name": "",
+                  "to_team_id": 368,
+                  "to_team_name": "FC Dinamo Bucuresti",
+                  "fee_eur": 0
+                }
+              ]
+            }
+            """);
+
+        var move = provider.ParseTransfers(doc.RootElement).Should().ContainSingle().Subject;
+        move.PlayerName.Should().Be("Andrei Ionica");
+        move.Date.Should().Be(new DateOnly(2026, 9, 9));
+        move.To!.ExternalId.Should().Be("368");
+        move.From.Should().BeNull();
+        move.LeagueName.Should().BeNull();
+    }
+
+    [Fact]
+    public void Bzzoiro_ParsesFlatTransferAndSquadPlayer()
+    {
+        var provider = new BzzoiroProvider(
+            new HttpClient(),
+            Options.Create(new BzzoiroOptions { ApiToken = "x" }),
+            NullLogger<BzzoiroProvider>.Instance);
+        using var transfers = JsonDocument.Parse(
+            """
+            {
+              "results": [
+                {
+                  "player_id": 42,
+                  "player_name": "Test Player",
+                  "from_team_id": 10,
+                  "from_team_name": "Club A",
+                  "to_team_id": 20,
+                  "to_team_name": "Club B",
+                  "date": "2026-09-01",
+                  "fee_eur": 0
+                }
+              ]
+            }
+            """);
+        using var squad = JsonDocument.Parse(
+            """
+            {
+              "name": "Club B",
+              "results": [
+                {
+                  "id": 42,
+                  "name": "Test Player",
+                  "date_of_birth": "1999-03-04",
+                  "nationality": "Brazil",
+                  "team_id": 20
+                }
+              ]
+            }
+            """);
+
+        var move = provider.ParseTransfers(transfers.RootElement).Should().ContainSingle().Subject;
+        move.PlayerExternalId.Should().Be("42");
+        move.From!.ExternalId.Should().Be("10");
+        move.To!.Name.Should().Be("Club B");
+        move.Type.Should().Be("Transferência sem custo");
+
+        var player = provider.ParsePlayers(squad.RootElement, "20", "Club B").Should().ContainSingle().Subject;
+        player.BirthDate.Should().Be(new DateOnly(1999, 3, 4));
+        player.Nationality.Should().Be("Brazil");
+        player.TeamId.Should().Be("20");
+        player.ContractUntil.Should().BeNull();
+        player.AnnualWageEur.Should().BeNull();
+    }
+
+    [Fact]
+    public void Bzzoiro_ReadsContractUntilAndAnnualWageFromThePlayerProfile()
+    {
+        var provider = new BzzoiroProvider(
+            new HttpClient(),
+            Options.Create(new BzzoiroOptions { ApiToken = "x" }),
+            NullLogger<BzzoiroProvider>.Instance);
+        using var listed = JsonDocument.Parse(
+            """
+            {
+              "results": [{
+                "id": 5821,
+                "name": "Sandro Tonali",
+                "contract_until": "2032-06-30",
+                "wage_eur_annual": 10124400,
+                "current_team": { "id": 50, "name": "Arsenal" }
+              }]
+            }
+            """);
+
+        var player = provider.ParsePlayers(listed.RootElement, null, null).Should().ContainSingle().Subject;
+
+        player.ContractUntil.Should().Be(new DateOnly(2032, 6, 30));
+        player.AnnualWageEur.Should().Be(10124400);
+        player.TeamName.Should().Be("Arsenal");
+        ContractWage.WeeklyFromAnnual(player.AnnualWageEur).Should().Be(194700);
+        ContractWage.WeeklyFromAnnual(null).Should().BeNull();
+        ContractWage.WeeklyFromAnnual(0).Should().BeNull();
     }
 }

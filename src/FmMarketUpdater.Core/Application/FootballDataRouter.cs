@@ -7,8 +7,7 @@ public sealed class FootballDataRouter : IFootballDataRouter
     private static readonly string[] PreferredOrder =
     [
         FootballSources.ApiFootball,
-        FootballSources.Sportmonks,
-        FootballSources.ISports,
+        FootballSources.Bzzoiro,
         FootballSources.Transfermarkt
     ];
 
@@ -30,7 +29,24 @@ public sealed class FootballDataRouter : IFootballDataRouter
             }
 
             throw new InvalidOperationException(
-                "Nenhum provider configurado. Define ApiFootball__ApiKey, Sportmonks__ApiToken, ISports__ApiKey ou Transfermarkt__Enabled=true.");
+                "Nenhum provider configurado. Define ApiFootball__ApiKey, Bzzoiro__ApiToken ou Transfermarkt__Enabled=true.");
+        }
+    }
+
+    public string DefaultLatestSource
+    {
+        get
+        {
+            foreach (var source in PreferredOrder)
+            {
+                if (_providers.TryGetValue(source, out var provider) &&
+                    provider.IsConfigured &&
+                    provider.SupportsLatestTransfers)
+                    return source;
+            }
+
+            throw new InvalidOperationException(
+                "Nenhum provider com feed global de transferências está configurado. Define Bzzoiro__ApiToken.");
         }
     }
 
@@ -46,9 +62,22 @@ public sealed class FootballDataRouter : IFootballDataRouter
                     provider.OfficialApi,
                     provider.IsConfigured,
                     provider.FreeTierNote,
-                    provider.Endpoints);
+                    provider.Endpoints,
+                    provider.SupportsLatestTransfers,
+                    provider.SupportsLeagueFilter,
+                    provider.SupportsTransferWindow,
+                    provider.TransferLookbackDays);
             })
             .ToList();
+
+    public async Task<IReadOnlyList<FootballIntegrationStatus>> ProbeAsync(CancellationToken cancellationToken)
+    {
+        var described = Describe();
+        var probes = await Task.WhenAll(described.Select(info => _providers[info.Source].ProbeAsync(cancellationToken)));
+        return described
+            .Select((info, index) => new FootballIntegrationStatus(info, probes[index].Status, probes[index].Detail))
+            .ToList();
+    }
 
     public IFootballDataProvider Resolve(string? source)
     {
@@ -56,7 +85,7 @@ public sealed class FootballDataRouter : IFootballDataRouter
         if (!_providers.TryGetValue(key, out var provider))
         {
             throw new InvalidOperationException(
-                $"Fonte desconhecida: {key}. Use api-football, sportmonks, isports ou transfermarkt.");
+                $"Fonte desconhecida: {key}. Use api-football, bzzoiro ou transfermarkt.");
         }
 
         if (!provider.IsConfigured)

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using FmMarketUpdater.Core.Application;
+using FmMarketUpdater.Core.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace FmMarketUpdater.Core.Infrastructure.Http;
@@ -34,6 +35,32 @@ internal sealed class ResilientHttp
         _cacheContext = cacheContext;
         _policy = policy;
         _metrics = metrics;
+    }
+
+    public async Task<(JsonDocument Document, int? QuotaRemaining)> GetLiveJsonAsync(
+        string relative,
+        CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            _logger.LogInformation("{Event} provider={Provider} path={Path}", AppLog.ProviderRequest, _providerName, FootballJson.PathWithoutQuery(relative));
+            _metrics?.IncrementProviderRequest();
+            using var response = await SendWithRetryAsync(relative, cancellationToken);
+            var remaining = ReadQuotaRemaining(response);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (_cache is not null)
+            {
+                var ttl = _policy?.ForRelative(relative) ?? TimeSpan.FromHours(12);
+                await _cache.SetAsync(_providerName, FootballJson.CacheKey(relative), body, ttl, cancellationToken);
+            }
+
+            return (JsonDocument.Parse(body), remaining);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<JsonDocument> GetJsonAsync(string relative, CancellationToken cancellationToken)
@@ -79,7 +106,16 @@ internal sealed class ResilientHttp
             if (last.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 _metrics?.IncrementRateLimit();
-                var delay = Jitter(last.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1)));
+                var body = await last.Content.ReadAsStringAsync(cancellationToken);
+                var wait = last.Headers.RetryAfter?.Delta;
+                if (body.Contains("taster_exhausted", StringComparison.OrdinalIgnoreCase) ||
+                    wait is { } pause && pause > TimeSpan.FromMinutes(2))
+                {
+                    throw new DailyQuotaException(
+                        "A cota gratuita da Bzzoiro acabou. A atualização parou na última página que deu certo.");
+                }
+
+                var delay = Jitter(wait ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1)));
                 _logger.LogWarning("{Event} {Provider} 429 on {Path}. Waiting {Delay}.", AppLog.Error, _providerName, path, delay);
                 await Task.Delay(delay, cancellationToken);
                 continue;
@@ -111,6 +147,21 @@ internal sealed class ResilientHttp
     {
         var extra = Random.Shared.Next(50, 250);
         return delay + TimeSpan.FromMilliseconds(extra);
+    }
+
+    internal static int? ReadQuotaRemaining(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("RateLimit", out var values))
+            return null;
+        var header = string.Join(",", values);
+        var marker = header.IndexOf("r=", StringComparison.Ordinal);
+        if (marker < 0)
+            return null;
+        var start = marker + 2;
+        var end = start;
+        while (end < header.Length && char.IsDigit(header[end]))
+            end++;
+        return end > start && int.TryParse(header.AsSpan(start, end - start), out var remaining) ? remaining : null;
     }
 
     private static string TrimBody(string body)

@@ -36,7 +36,8 @@ public sealed class ApiFootballProvider : IFootballDataProvider
     public string DisplayName => "API-Football";
     public bool OfficialApi => true;
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_options.Value.ApiKey);
-    public string FreeTierNote => "Plano gratuito: 100 pedidos/dia. Transfers só por teamId ou playerId.";
+    public bool SupportsLatestTransfers => false;
+    public string FreeTierNote => "Plano gratuito: 100 pedidos/dia. Transfers só por teamId ou playerId — sem feed global atual.";
     public IReadOnlyList<string> Endpoints { get; } =
     [
         "GET /teams?search=",
@@ -48,6 +49,18 @@ public sealed class ApiFootballProvider : IFootballDataProvider
 
     public string MissingConfigMessage =>
         "API-Football key missing. Set ApiFootball:ApiKey or environment variable ApiFootball__ApiKey (BYOK).";
+
+    public Task<ProviderLiveStatus> ProbeAsync(CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+            return Task.FromResult(ProviderLiveStatus.MissingKey("Falta a chave. O plano gratuito permite 100 pedidos por dia."));
+
+        return ProviderLiveStatus.TryAsync(async ct =>
+        {
+            using var document = await _http.GetJsonAsync("status", ct);
+            ThrowIfApiError(document.RootElement, "status");
+        }, "A chave responde. Limite do plano gratuito: 100 pedidos por dia.", cancellationToken);
+    }
 
     public Task<IReadOnlyList<ExternalClub>> SearchTeamsAsync(string name, CancellationToken cancellationToken) =>
         GetAsync($"teams?search={Uri.EscapeDataString(name)}", ParseTeams, cancellationToken);
@@ -63,6 +76,13 @@ public sealed class ApiFootballProvider : IFootballDataProvider
 
     public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByPlayerAsync(string playerId, CancellationToken cancellationToken) =>
         GetAsync($"transfers?player={Uri.EscapeDataString(playerId)}", ParseTransfers, cancellationToken);
+
+    public Task<IReadOnlyList<ExternalTransfer>> GetLatestTransfersAsync(CancellationToken cancellationToken)
+    {
+        EnsureConfigured();
+        throw new InvalidOperationException(
+            "API-Football não tem feed global de transferências atuais. Indica teamId ou playerId, ou usa a fonte Bzzoiro.");
+    }
 
     private async Task<IReadOnlyList<T>> GetAsync<T>(
         string relative,

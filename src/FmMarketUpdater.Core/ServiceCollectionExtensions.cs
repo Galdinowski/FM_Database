@@ -1,11 +1,13 @@
 using FmMarketUpdater.Core.Application;
+using FmMarketUpdater.Core.Domain;
 using FmMarketUpdater.Core.Infrastructure.ApiFootball;
+using FmMarketUpdater.Core.Infrastructure.Bzzoiro;
 using FmMarketUpdater.Core.Infrastructure.FmXml;
-using FmMarketUpdater.Core.Infrastructure.ISports;
 using FmMarketUpdater.Core.Infrastructure.Mapping;
 using FmMarketUpdater.Core.Infrastructure.Persistence;
-using FmMarketUpdater.Core.Infrastructure.Sportmonks;
+using FmMarketUpdater.Core.Infrastructure.FootballManager;
 using FmMarketUpdater.Core.Infrastructure.Http;
+using FmMarketUpdater.Core.Infrastructure.FmMemory;
 using FmMarketUpdater.Core.Infrastructure.Paths;
 using FmMarketUpdater.Core.Infrastructure.Transfermarkt;
 using Microsoft.EntityFrameworkCore;
@@ -36,9 +38,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEditorPathLocator, EditorDataPathLocator>();
         services.AddSingleton<IChangeSetValidator, ChangeSetValidator>();
         services.Configure<ApiFootballOptions>(configuration.GetSection(ApiFootballOptions.SectionName));
-        services.Configure<SportmonksOptions>(configuration.GetSection(SportmonksOptions.SectionName));
-        services.Configure<ISportsOptions>(configuration.GetSection(ISportsOptions.SectionName));
+        services.Configure<BzzoiroOptions>(configuration.GetSection(BzzoiroOptions.SectionName));
         services.Configure<TransfermarktOptions>(configuration.GetSection(TransfermarktOptions.SectionName));
+        services.Configure<FootballManagerImportOptions>(configuration.GetSection(FootballManagerImportOptions.SectionName));
+        services.Configure<FootballManagerBlogOptions>(configuration.GetSection(FootballManagerBlogOptions.SectionName));
 
         var dbPath = configuration["Sqlite:DataSource"];
         if (string.IsNullOrWhiteSpace(dbPath))
@@ -52,15 +55,26 @@ public static class ServiceCollectionExtensions
         var directory = Path.GetDirectoryName(dbPath);
         if (!string.IsNullOrWhiteSpace(directory))
             Directory.CreateDirectory(directory);
-        services.AddDbContext<AppDbContext>(options => options.UseSqlite($"Data Source={dbPath}"));
+        services.AddDbContextFactory<AppDbContext>(options => options.UseSqlite($"Data Source={dbPath}"));
+        services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
         services.AddScoped<IPlayerIdentityStore, SqlitePlayerIdentityStore>();
-        services.AddScoped<IFmPlayerCatalog, SqliteFmPlayerCatalog>();
+        services.AddScoped<SqliteFmPlayerCatalog>();
+        services.AddScoped<IFmPlayerCatalog>(sp => sp.GetRequiredService<SqliteFmPlayerCatalog>());
+        services.AddScoped<IFmCatalogPlayerStore>(sp => sp.GetRequiredService<SqliteFmPlayerCatalog>());
+        services.AddScoped<IFmClubStore, SqliteFmClubStore>();
+        services.AddScoped<IFmImportBatchStore, SqliteFmImportBatchStore>();
         services.AddScoped<IPlayerMatchStore, SqlitePlayerMatchStore>();
         services.AddScoped<IHttpResponseCache, SqliteHttpCache>();
         services.AddScoped<ISyncCursorStore, SqliteSyncCursorStore>();
+        services.AddScoped<ITransferSnapshotStore, SqliteTransferSnapshotStore>();
         services.AddScoped<IHttpCacheContext, HttpCacheContext>();
         services.AddScoped<IPlayerMatchService, PlayerMatchService>();
+        services.AddScoped<ITransferFetchNotice, TransferFetchNotice>();
+        services.AddScoped<ITransferSearchService, TransferSearchService>();
         services.AddScoped<ITransferExportService, TransferExportService>();
+        services.AddSingleton<IFmLiveDatabase, FmLiveDatabaseReader>();
+        services.AddSingleton<IFmLiveEditor, FmLiveEditor>();
+        services.AddScoped<IDatabaseMapService, DatabaseMapService>();
         services.AddScoped<IFootballDataRouter, FootballDataRouter>();
 
         services.AddHttpClient<ApiFootballProvider>((provider, client) =>
@@ -70,15 +84,13 @@ public static class ServiceCollectionExtensions
             if (!string.IsNullOrWhiteSpace(options.ApiKey))
                 client.DefaultRequestHeaders.TryAddWithoutValidation("x-apisports-key", options.ApiKey);
         });
-        services.AddHttpClient<SportmonksProvider>((provider, client) =>
+        services.AddHttpClient<BzzoiroProvider>((provider, client) =>
         {
-            var options = provider.GetRequiredService<IOptions<SportmonksOptions>>().Value;
+            var options = provider.GetRequiredService<IOptions<BzzoiroOptions>>().Value;
             ApplyHttpDefaults(client, options.BaseUrl);
-        });
-        services.AddHttpClient<ISportsProvider>((provider, client) =>
-        {
-            var options = provider.GetRequiredService<IOptions<ISportsOptions>>().Value;
-            ApplyHttpDefaults(client, options.BaseUrl);
+            client.Timeout = TimeSpan.FromMinutes(2);
+            if (!string.IsNullOrWhiteSpace(options.ApiToken))
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Token {options.ApiToken}");
         });
         services.AddHttpClient<TransfermarktProvider>((provider, client) =>
         {
@@ -89,9 +101,18 @@ public static class ServiceCollectionExtensions
         });
 
         services.AddTransient<IFootballDataProvider>(sp => sp.GetRequiredService<ApiFootballProvider>());
-        services.AddTransient<IFootballDataProvider>(sp => sp.GetRequiredService<SportmonksProvider>());
-        services.AddTransient<IFootballDataProvider>(sp => sp.GetRequiredService<ISportsProvider>());
+        services.AddTransient<IFootballDataProvider>(sp => sp.GetRequiredService<BzzoiroProvider>());
         services.AddTransient<IFootballDataProvider>(sp => sp.GetRequiredService<TransfermarktProvider>());
+
+        services.AddHttpClient<FootballManagerBlogClient>((provider, client) =>
+        {
+            var options = provider.GetRequiredService<IOptions<FootballManagerBlogOptions>>().Value;
+            ApplyHttpDefaults(client, options.BaseUrl);
+        });
+        services.AddTransient<IFootballManagerDataImporter, FootballManagerBlogImporter>();
+        services.AddTransient<IFootballManagerDataImporter, GenieScoutFileImporter>();
+        services.AddTransient<IFootballManagerDataImporter, FmmeClubImporter>();
+        services.AddScoped<IFootballManagerImportService, FootballManagerImportService>();
 
         return services;
     }

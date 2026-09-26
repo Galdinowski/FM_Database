@@ -65,6 +65,19 @@ public sealed class PlayerMatchService : IPlayerMatchService
             force,
             cancellationToken);
 
+    public Task<IReadOnlyList<PlayerMatch>> SyncLatestAsync(
+        string? source,
+        bool force,
+        CancellationToken cancellationToken) =>
+        SyncAsync(
+            string.IsNullOrWhiteSpace(source) ? _router.DefaultLatestSource : source,
+            "latest",
+            "current",
+            provider => provider.GetLatestTransfersAsync(cancellationToken),
+            _ => Task.FromResult<IReadOnlyList<ExternalPlayer>>([]),
+            force,
+            cancellationToken);
+
     public async Task<PlayerMatch> ConfirmAsync(string matchKey, CancellationToken cancellationToken)
     {
         var match = await RequireMatch(matchKey, cancellationToken);
@@ -125,6 +138,54 @@ public sealed class PlayerMatchService : IPlayerMatchService
         };
         await _matches.UpsertAsync(updated, cancellationToken);
         return updated;
+    }
+
+    public async Task<PlayerMatch> AssignClubsAsync(
+        string matchKey,
+        long? fromClubId,
+        long? toClubId,
+        CancellationToken cancellationToken)
+    {
+        var match = await RequireMatch(matchKey, cancellationToken);
+        var hasFrom = fromClubId is not null;
+        var hasTo = toClubId is not null;
+        if (!hasFrom && !hasTo)
+            throw new InvalidOperationException("Informe o clube de origem ou de destino da database.");
+
+        var from = hasFrom ? RequireClub(fromClubId!.Value, "origem") : null;
+        var to = hasTo ? RequireClub(toClubId!.Value, "destino") : null;
+        var nextFromId = from?.Id.ShortId ?? match.FromFmShortId;
+        var nextToId = to?.Id.ShortId ?? match.ToFmShortId;
+        if (nextFromId is not null && nextToId is not null && nextFromId == nextToId)
+            throw new InvalidOperationException("Origem e destino são o mesmo clube.");
+
+        var nextFromName = from?.Name ?? match.FromFmName;
+        var nextToName = to?.Name ?? match.ToFmName;
+        var changed = nextFromId != match.FromFmShortId || nextToId != match.ToFmShortId;
+        var factors = match.Factors.Where(factor => factor.Name != "manual_club").ToList();
+        if (changed)
+            factors.Add(new MatchFactor("manual_club", 0, $"{nextFromName ?? "?"} → {nextToName ?? "?"}"));
+
+        var updated = match with
+        {
+            FromFmShortId = nextFromId,
+            FromFmName = nextFromName,
+            ToFmShortId = nextToId,
+            ToFmName = nextToName,
+            Factors = factors,
+            Status = changed && match.Status == MatchStatus.Confirmed ? MatchStatus.ReviewRequired : match.Status,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await _matches.UpsertAsync(updated, cancellationToken);
+        return updated;
+    }
+
+    private NamedFmEntity RequireClub(long shortId, string side)
+    {
+        if (shortId <= 0)
+            throw new InvalidOperationException($"O clube de {side} não está na database.");
+        return _clubs.ResolveByShortId(shortId)
+            ?? throw new InvalidOperationException($"O clube de {side} não está na database.");
     }
 
     private async Task<IReadOnlyList<PlayerMatch>> SyncAsync(

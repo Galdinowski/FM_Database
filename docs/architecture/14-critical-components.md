@@ -47,7 +47,7 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 
 | Campo | Valor |
 |---|---|
-| Responsabilidade | Escolher fonte; 4 adapters de mercado (só free/trial) |
+| Responsabilidade | Escolher fonte; 5 adapters de mercado (só free/trial) |
 | Chamado por | `/providers`, `/teams`, `/players`, `/transfers`, `TransferExportService` |
 | Acoplamento | **ALTO** |
 | Risco | Quota; Sportmonks 2 ligas; iSports sem free permanente; Transfermarkt não oficial |

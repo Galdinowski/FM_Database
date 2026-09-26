@@ -47,6 +47,31 @@ Content-Type: application/json
 
 ###
 
+GET {{FmMarketUpdater.Api_HostAddress}}/transfers/windows
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/transfers?source=bzzoiro&dateFrom=2026-08-10&dateTo=2026-09-09
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/transfers?source=bzzoiro&team=Barcelona&league=La%20Liga&player=yamal
+Accept: application/json
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/sync/transfers
+Content-Type: application/json
+
+{
+  "source": "bzzoiro",
+  "force": false
+}
+
+###
+
 POST {{FmMarketUpdater.Api_HostAddress}}/export/from-transfers
 Content-Type: application/json
 
@@ -64,3 +89,24 @@ Content-Type: application/json
   "source": "sportmonks",
   "teamId": "53"
 }
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/api/admin/football-manager/import/players?q=mbappe
+Accept: application/json
+
+###
+
+POST {{FmMarketUpdater.Api_HostAddress}}/api/admin/football-manager/import/clubs
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/api/football-manager/players/85139014
+Accept: application/json
+
+###
+
+GET {{FmMarketUpdater.Api_HostAddress}}/api/football-manager/players/search?name=mbappe
+Accept: application/json
+

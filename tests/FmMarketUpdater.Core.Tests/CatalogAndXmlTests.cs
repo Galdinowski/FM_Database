@@ -64,6 +64,8 @@ public class NameNormalizerTests
     [InlineData("Manchester City (men)", "manchester city")]
     [InlineData("João Silva", "joao silva")]
     [InlineData("Paris Saint-Germain", "paris saint germain")]
+    [InlineData("Vinícius Júnior", "vinicius junior")]
+    [InlineData("Kylian Mbappé", "kylian mbappe")]
     public void Normalize_StripsGenderAccentsAndPunctuation(string input, string expected)
     {
         NameNormalizer.Normalize(input).Should().Be(expected);
@@ -110,7 +112,42 @@ public class ClubCatalogTests
         LoadClubs().ResolveByShortId(679)!.Name.Should().Contain("Manchester City");
     }
 
-    private static IClubCatalog LoadClubs()
+    [Fact]
+    public void Resolve_ChelseaWomen_UsesWomenMappingUniqueId()
+    {
+        var clubs = LoadClubs();
+        var women = clubs.Resolve("Chelsea (women)");
+        var men = clubs.Resolve("Chelsea");
+        women.Should().NotBeNull();
+        men.Should().NotBeNull();
+        women!.GenderTag.Should().Be("women");
+        women.Id.LongId.Should().Be(8590363536678918687);
+        men!.GenderTag.Should().Be("men");
+        men.Id.LongId.Should().Be(2705829397110);
+        men.Id.LongId.Should().NotBe(women.Id.LongId);
+    }
+
+    [Fact]
+    public void MappingUniqueIds_SurviveShortIdRoundTrip()
+    {
+        var clubs = LoadClubs();
+        foreach (var name in new[]
+                 {
+                     "Manchester City",
+                     "Paris Saint-Germain",
+                     "Al-Hilal Saudi Football Club",
+                     "Chelsea (women)"
+                 })
+        {
+            var club = clubs.Resolve(name);
+            club.Should().NotBeNull(name);
+            var rebuilt = FmId.FromShort(club!.Id.ShortId);
+            rebuilt.LongId.Should().Be(club.Id.LongId, name);
+            FmId.FromRaw(club.Id.LongId).ShortId.Should().Be(club.Id.ShortId, name);
+        }
+    }
+
+    internal static IClubCatalog LoadClubs()
     {
         var dir = JsonNameMapCatalog.ResolveMappingDirectory();
         return new JsonNameMapCatalog("club", Path.Combine(dir, "club.json"));
@@ -138,6 +175,115 @@ public class EditorXmlExporterTests
             .And.Contain("1348695145")
             .And.Contain("orvs\" value=\"2620\"")
             .And.NotContain("db_changes\"/>");
+
+        xml.Should().Contain("""
+			<record id="new_value">
+				<large id="Ttea" value="2916282794663"/>
+				<integer id="DBID" value="679"/>
+			</record>
+""");
+        xml.Should().Contain("""
+			<record id="odvl">
+				<large id="Ttea" value="3728031613796"/>
+			</record>
+""");
+        xml.Should().NotContain("<integer id=\"DBID\" value=\"868\"/>");
+        xml.Should().NotContain("1348691320");
+        xml.Should().NotContain("1348695911");
+    }
+
+    [Fact]
+    public void Export_WritesContractExpiryAndWeeklyWageWhenPresent()
+    {
+        var xml = new EditorXmlExporter().ExportClubChanges(
+            [
+                new ClubChange(
+                    FmId.FromShort(48043873),
+                    FmId.FromShort(868),
+                    FmId.FromShort(679),
+                    new DateOnly(2028, 6, 30),
+                    194700)
+            ],
+            new DateTimeOffset(2026, 9, 1, 21, 30, 0, TimeSpan.FromHours(-3)));
+
+        xml.Should().Contain("1348695145");
+        xml.Should().Contain("1348691320");
+        xml.Should().Contain("<date id=\"new_value\" day=\"30\" month=\"6\" year=\"2028\"/>");
+        xml.Should().Contain("<date id=\"odvl\" day=\"1\" month=\"1\" year=\"1900\" time=\"0\"/>");
+        xml.Should().Contain("1348695911");
+        xml.Should().Contain("<string id=\"new_value\" value=\"194700\"/>");
+    }
+
+    [Fact]
+    public void Export_TteaIsClubJsonUniqueId_DbIdIsShort()
+    {
+        var clubs = ClubCatalogTests.LoadClubs();
+        var from = clubs.Resolve("Paris Saint-Germain") ?? clubs.Resolve("Paris Saint Germain");
+        var to = clubs.Resolve("Al-Hilal Saudi Football Club");
+        var women = clubs.Resolve("Chelsea (women)");
+        from.Should().NotBeNull();
+        to.Should().NotBeNull();
+        women.Should().NotBeNull();
+
+        to!.Id.LongId.Should().Be(441745976431044);
+        women!.Id.LongId.Should().Be(8590363536678918687);
+
+        var xml = new EditorXmlExporter().ExportClubChanges(
+            [
+                new ClubChange(FmId.FromShort(48043873), from!.Id, to.Id),
+                new ClubChange(FmId.FromShort(11), from.Id, women.Id)
+            ],
+            new DateTimeOffset(2026, 9, 1, 21, 30, 0, TimeSpan.FromHours(-3)));
+
+        xml.Should().Contain("<large id=\"Ttea\" value=\"441745976431044\"/>")
+            .And.Contain($"<integer id=\"DBID\" value=\"{to.Id.ShortId}\"/>")
+            .And.Contain("<large id=\"Ttea\" value=\"8590363536678918687\"/>")
+            .And.Contain($"<integer id=\"DBID\" value=\"{women.Id.ShortId}\"/>")
+            .And.Contain("<large id=\"Ttea\" value=\"3728031613796\"/>");
+    }
+
+    [Fact]
+    public void Export_ConfirmedMatch_UsesMappingUniqueIdNotStoredShort()
+    {
+        var clubs = ClubCatalogTests.LoadClubs();
+        var from = clubs.Resolve("Paris Saint-Germain") ?? clubs.Resolve("Paris Saint Germain");
+        var to = clubs.Resolve("Manchester City");
+        var match = new PlayerMatch(
+            "k",
+            FootballSources.Bzzoiro,
+            "1",
+            "P",
+            new DateOnly(2026, 9, 1),
+            "Transfer",
+            "1",
+            from!.Name,
+            "2",
+            to!.Name,
+            from.Id.ShortId,
+            from.Name,
+            to.Id.ShortId,
+            to.Name,
+            48043873,
+            "P",
+            100,
+            MatchStatus.Confirmed,
+            [],
+            [],
+            null,
+            null,
+            "team",
+            "50",
+            DateTimeOffset.UtcNow);
+
+        var xml = new ChangeSetValidator().Validate([match]).Changes;
+        xml.Should().ContainSingle();
+        xml[0].FromClub.LongId.Should().Be(from.Id.LongId);
+        xml[0].ToClub.LongId.Should().Be(to.Id.LongId);
+
+        var document = new EditorXmlExporter().ExportClubChanges(xml, DateTimeOffset.Now);
+        document.Should().Contain($"<large id=\"Ttea\" value=\"{to.Id.LongId}\"/>")
+            .And.Contain($"<integer id=\"DBID\" value=\"{to.Id.ShortId}\"/>")
+            .And.Contain($"<large id=\"Ttea\" value=\"{from.Id.LongId}\"/>");
     }
 
     [Fact]

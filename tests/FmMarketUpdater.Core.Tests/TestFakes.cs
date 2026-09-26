@@ -3,27 +3,34 @@ using FmMarketUpdater.Core.Domain;
 
 namespace FmMarketUpdater.Core.Tests;
 
-internal sealed class FakeFootballProvider : IFootballDataProvider
+internal sealed class FakeFootballProvider : IFootballDataProvider, IPlayerProfileSource
 {
     private readonly IReadOnlyList<ExternalTransfer> _transfers;
     private readonly IReadOnlyList<ExternalPlayer> _squad;
+    private readonly IReadOnlyDictionary<string, ExternalPlayer>? _playersById;
 
     public FakeFootballProvider(
         IReadOnlyList<ExternalTransfer>? transfers = null,
         IReadOnlyList<ExternalPlayer>? squad = null,
         string source = FootballSources.ApiFootball,
-        bool configured = true)
+        bool configured = true,
+        bool supportsLatestTransfers = true,
+        IReadOnlyDictionary<string, ExternalPlayer>? playersById = null)
     {
         _transfers = transfers ?? [];
         _squad = squad ?? [];
+        _playersById = playersById;
         Source = source;
         IsConfigured = configured;
+        SupportsLatestTransfers = supportsLatestTransfers;
     }
 
     public string Source { get; }
     public string DisplayName => Source;
     public bool OfficialApi => true;
     public bool IsConfigured { get; }
+    public bool SupportsLatestTransfers { get; }
+    public string? LastTransferMode { get; private set; }
     public string FreeTierNote => "";
     public IReadOnlyList<string> Endpoints => [];
     public string MissingConfigMessage => "missing";
@@ -42,11 +49,26 @@ internal sealed class FakeFootballProvider : IFootballDataProvider
     public Task<IReadOnlyList<ExternalPlayer>> SearchPlayersAsync(string name, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ExternalPlayer>>([]);
 
-    public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByTeamAsync(string teamId, CancellationToken cancellationToken) =>
-        Task.FromResult(_transfers);
+    public Task<ExternalPlayer?> TryGetPlayerAsync(string playerId, CancellationToken cancellationToken) =>
+        Task.FromResult(_playersById is not null && _playersById.TryGetValue(playerId, out var player) ? player : null);
 
-    public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByPlayerAsync(string playerId, CancellationToken cancellationToken) =>
-        Task.FromResult(_transfers);
+    public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByTeamAsync(string teamId, CancellationToken cancellationToken)
+    {
+        LastTransferMode = "team";
+        return Task.FromResult(_transfers);
+    }
+
+    public Task<IReadOnlyList<ExternalTransfer>> GetTransfersByPlayerAsync(string playerId, CancellationToken cancellationToken)
+    {
+        LastTransferMode = "player";
+        return Task.FromResult(_transfers);
+    }
+
+    public Task<IReadOnlyList<ExternalTransfer>> GetLatestTransfersAsync(CancellationToken cancellationToken)
+    {
+        LastTransferMode = "latest";
+        return Task.FromResult(_transfers);
+    }
 }
 
 internal sealed class FakeClubCatalog : IClubCatalog

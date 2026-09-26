@@ -44,6 +44,8 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
             xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.FromClub.LongId}\"/>");
             xml.AppendLine("\t\t\t</record>");
             xml.AppendLine("\t\t</record>");
+            AppendContract(xml, change, local);
+            AppendWage(xml, change, local);
         }
 
         xml.AppendLine("\t</list>");
@@ -61,9 +63,51 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
         return xml.ToString();
     }
 
-    internal static int DeterministicRandomId(ClubChange change, DateTimeOffset generatedAt)
+    private static void AppendContract(StringBuilder xml, ClubChange change, DateTimeOffset local)
     {
-        var material = $"{change.Player.LongId}:{change.FromClub.LongId}:{change.ToClub.LongId}:{generatedAt:yyyyMMdd}";
+        if (change.ContractExpires is not { } expires)
+            return;
+
+        AppendScalarStart(xml, change, FmEditorConstants.ContractExpiresPropertyId);
+        xml.AppendLine($"\t\t\t<date id=\"new_value\" day=\"{expires.Day}\" month=\"{expires.Month}\" year=\"{expires.Year}\"/>");
+        AppendScalarEnd(xml, change, local, FmEditorConstants.ContractExpiresPropertyId, "\t\t\t<date id=\"odvl\" day=\"1\" month=\"1\" year=\"1900\" time=\"0\"/>");
+    }
+
+    private static void AppendWage(StringBuilder xml, ClubChange change, DateTimeOffset local)
+    {
+        if (change.WeeklyWage is not > 0)
+            return;
+
+        AppendScalarStart(xml, change, FmEditorConstants.WagePropertyId);
+        xml.AppendLine($"\t\t\t<string id=\"new_value\" value=\"{change.WeeklyWage.Value.ToString(CultureInfo.InvariantCulture)}\"/>");
+        AppendScalarEnd(xml, change, local, FmEditorConstants.WagePropertyId, odvl: null);
+    }
+
+    private static void AppendScalarStart(StringBuilder xml, ClubChange change, uint property)
+    {
+        xml.AppendLine("\t\t<record>");
+        xml.AppendLine($"\t\t\t<integer id=\"database_table_type\" value=\"{FmEditorConstants.PersonTableType}\"/>");
+        xml.AppendLine($"\t\t\t<large id=\"db_unique_id\" value=\"{change.Player.LongId}\"/>");
+        xml.AppendLine($"\t\t\t<unsigned id=\"property\" value=\"{property}\"/>");
+    }
+
+    private static void AppendScalarEnd(StringBuilder xml, ClubChange change, DateTimeOffset local, uint property, string? odvl)
+    {
+        xml.AppendLine($"\t\t\t<integer id=\"version\" value=\"{FmEditorConstants.XmlVersion}\"/>");
+        xml.AppendLine($"\t\t\t<integer id=\"db_random_id\" value=\"{DeterministicRandomId(change, local, property)}\"/>");
+        if (odvl is not null)
+            xml.AppendLine(odvl);
+        xml.AppendLine("\t\t</record>");
+    }
+
+    internal static int DeterministicRandomId(ClubChange change, DateTimeOffset generatedAt) =>
+        DeterministicRandomId(change, generatedAt, FmEditorConstants.ClubPropertyId);
+
+    internal static int DeterministicRandomId(ClubChange change, DateTimeOffset generatedAt, uint property)
+    {
+        var material = property == FmEditorConstants.ClubPropertyId
+            ? $"{change.Player.LongId}:{change.FromClub.LongId}:{change.ToClub.LongId}:{generatedAt:yyyyMMdd}"
+            : $"{change.Player.LongId}:{property}:{generatedAt:yyyyMMdd}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(material));
         var value = BinaryPrimitives.ReadInt32BigEndian(hash.AsSpan(0, 4)) & 0x7fffffff;
         return value == 0 ? 1 : value;

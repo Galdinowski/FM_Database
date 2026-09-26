@@ -3,9 +3,12 @@ namespace FmMarketUpdater.Core.Domain;
 public static class FootballSources
 {
     public const string ApiFootball = "api-football";
-    public const string Sportmonks = "sportmonks";
-    public const string ISports = "isports";
+    public const string Bzzoiro = "bzzoiro";
     public const string Transfermarkt = "transfermarkt";
+    public const string FootballManagerBlog = "FootballManagerBlog";
+    public const string GenieScout26 = "GenieScout26";
+    public const string Fmme = "Fmme";
+    public const string Manual = "Manual";
 }
 
 public sealed record NamedFmEntity(string Name, FmId Id, string? GenderTag);
@@ -17,9 +20,48 @@ public sealed record ExternalPlayer(
     DateOnly? BirthDate,
     string? Nationality,
     string? TeamId,
-    string? TeamName);
+    string? TeamName,
+    DateOnly? ContractUntil = null,
+    long? AnnualWageEur = null);
 
 public sealed record ExternalClub(string Source, string ExternalId, string Name);
+
+public sealed record ExternalLeague(string Source, string ExternalId, string Name);
+
+public sealed record TransferFeedFilter(string? TeamId, string? LeagueId, string? PlayerId);
+
+public sealed record TransferSearchQuery(
+    string? Source,
+    string? Team,
+    string? League,
+    string? Player,
+    int Page = 1,
+    int PageSize = 20,
+    DateOnly? DateFrom = null,
+    DateOnly? DateTo = null,
+    bool Refresh = false);
+
+public sealed record TransferSearchPage(
+    int Page,
+    int PageSize,
+    int Total,
+    int PageCount,
+    IReadOnlyList<ExternalTransfer> Items,
+    DateOnly DateFrom,
+    DateOnly DateTo,
+    DateTimeOffset? FetchedAt = null,
+    bool Stored = false,
+    string? Warning = null);
+
+public interface ITransferFetchNotice
+{
+    string? Warning { get; set; }
+}
+
+public sealed class TransferFetchNotice : ITransferFetchNotice
+{
+    public string? Warning { get; set; }
+}
 
 public sealed record ExternalTransfer(
     string Source,
@@ -28,7 +70,32 @@ public sealed record ExternalTransfer(
     DateOnly? Date,
     string? Type,
     ExternalClub? From,
-    ExternalClub? To);
+    ExternalClub? To,
+    string? LeagueId = null,
+    string? LeagueName = null,
+    long? FeeEur = null,
+    string? FeeText = null);
+
+public sealed record TransferSnapshotPage(
+    DateOnly DateFrom,
+    DateOnly DateTo,
+    DateTimeOffset FetchedAt,
+    int Total,
+    IReadOnlyList<ExternalTransfer> Items);
+
+public sealed record TransferSnapshot(
+    string Source,
+    DateOnly DateFrom,
+    DateOnly DateTo,
+    DateTimeOffset FetchedAt,
+    IReadOnlyList<ExternalTransfer> Items);
+
+public sealed class DailyQuotaException : InvalidOperationException
+{
+    public DailyQuotaException(string message) : base(message)
+    {
+    }
+}
 
 public sealed record PlayerIdentity(
     string Source,
@@ -80,7 +147,9 @@ public sealed record PlayerMatch(
 public sealed record ClubChange(
     FmId Player,
     FmId FromClub,
-    FmId ToClub);
+    FmId ToClub,
+    DateOnly? ContractExpires = null,
+    long? WeeklyWage = null);
 
 public sealed record ChangeSetIssue(string MatchKey, string Reason);
 
@@ -120,10 +189,53 @@ public sealed record PlayerMatchResult(
     MatchStatus Status,
     IReadOnlyList<MatchFactor> Factors);
 
+public sealed record ProviderLiveStatus(string Status, string Detail)
+{
+    public const string Up = "up";
+    public const string Missing = "missing";
+    public const string Down = "down";
+
+    public static ProviderLiveStatus MissingKey(string detail) => new(Missing, detail);
+    public static ProviderLiveStatus Working(string detail) => new(Up, detail);
+    public static ProviderLiveStatus Failed(string detail) => new(Down, detail);
+
+    public static async Task<ProviderLiveStatus> TryAsync(
+        Func<CancellationToken, Task> call,
+        string okDetail,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await call(cancellationToken);
+            return Working(okDetail);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var message = ex.Message.ReplaceLineEndings(" ").Trim();
+            if (message.Length > 280)
+                message = message[..280];
+            return Failed(message);
+        }
+    }
+}
+
+public sealed record FootballIntegrationStatus(
+    FootballProviderInfo Provider,
+    string Status,
+    string Detail);
+
 public sealed record FootballProviderInfo(
     string Source,
     string DisplayName,
     bool OfficialApi,
     bool Configured,
     string FreeTierNote,
-    IReadOnlyList<string> Endpoints);
+    IReadOnlyList<string> Endpoints,
+    bool SupportsLatestTransfers,
+    bool SupportsLeagueFilter,
+    bool SupportsTransferWindow = false,
+    int TransferLookbackDays = 30);

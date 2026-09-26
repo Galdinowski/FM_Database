@@ -42,8 +42,9 @@ public sealed class TransfermarktProvider : IFootballDataProvider
     public bool OfficialApi => false;
     public bool IsConfigured =>
         _options.Value.Enabled && !string.IsNullOrWhiteSpace(_options.Value.BaseUrl);
+    public bool SupportsLatestTransfers => false;
     public string FreeTierNote =>
-        "Não existe API oficial. Usa o REST gratuito do transfermarkt-api (self-host ou demo). Desliga com Transfermarkt:Enabled=false.";
+        "Não existe API oficial. Usa o REST gratuito do transfermarkt-api (self-host ou demo). Sem feed global; só teamId/playerId. Desliga com Transfermarkt:Enabled=false.";
     public IReadOnlyList<string> Endpoints { get; } =
     [
         "GET /clubs/search/{name}",
@@ -55,6 +56,37 @@ public sealed class TransfermarktProvider : IFootballDataProvider
 
     public string MissingConfigMessage =>
         "Transfermarkt está desligado. Não há API oficial. Para o wrapper gratuito, define Transfermarkt:Enabled=true e Transfermarkt:BaseUrl (self-host ou https://transfermarkt-api.fly.dev).";
+
+    public async Task<ProviderLiveStatus> ProbeAsync(CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+        {
+            return ProviderLiveStatus.MissingKey(
+                "Desligada. Não usa chave: liga com Transfermarkt__Enabled=true. A instância pública é grátis e só de teste. Quando a coleta falha, o wrapper responde 500 porque transfermarkt.com bloqueia o scraping.");
+        }
+
+        try
+        {
+            using var document = await _http.GetJsonAsync("clubs/search/Arsenal", cancellationToken);
+            return ProviderLiveStatus.Working("A coleta respondeu. Sem plano pago: a instância pública é grátis e limitada.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex.Message.Contains("500", StringComparison.Ordinal))
+        {
+            return ProviderLiveStatus.Failed(
+                "Respondeu 500. O serviço está no ar, mas a coleta falhou: este wrapper raspa transfermarkt.com e o site bloqueia o pedido. Não é chave nem cota de um plano pago.");
+        }
+        catch (Exception ex)
+        {
+            var message = ex.Message.ReplaceLineEndings(" ").Trim();
+            if (message.Length > 280)
+                message = message[..280];
+            return ProviderLiveStatus.Failed(message);
+        }
+    }
 
     public async Task<IReadOnlyList<ExternalClub>> SearchTeamsAsync(string name, CancellationToken cancellationToken)
     {
@@ -101,6 +133,13 @@ public sealed class TransfermarktProvider : IFootballDataProvider
             cancellationToken);
         var playerName = FootballJson.GetString(document.RootElement, "name") ?? playerId;
         return ParsePlayerTransfers(document.RootElement, playerId, playerName);
+    }
+
+    public Task<IReadOnlyList<ExternalTransfer>> GetLatestTransfersAsync(CancellationToken cancellationToken)
+    {
+        EnsureConfigured();
+        throw new InvalidOperationException(
+            "O wrapper Transfermarkt não tem feed global de transferências atuais. Indica teamId ou playerId, ou usa a fonte Bzzoiro.");
     }
 
     private void EnsureConfigured()

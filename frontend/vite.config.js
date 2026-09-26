@@ -8,18 +8,21 @@ export default defineConfig({
     proxy: {
       "/health": "http://localhost:5107",
       "/providers": "http://localhost:5107",
+      "/integrations": { target: "http://localhost:5107", timeout: 60000 },
       "/teams": "http://localhost:5107",
       "/clubs": "http://localhost:5107",
       "/nations": "http://localhost:5107",
       "/players": "http://localhost:5107",
-      "/transfers": "http://localhost:5107",
+      "/transfers": { target: "http://localhost:5107", timeout: 1800000 },
       "/identities": "http://localhost:5107",
       "/export": "http://localhost:5107",
       "/matches": "http://localhost:5107",
       "/sync": "http://localhost:5107",
       "/catalog": "http://localhost:5107",
       "/metrics": "http://localhost:5107",
-      "/paths": "http://localhost:5107"
+      "/paths": "http://localhost:5107",
+      "/database": { target: "http://localhost:5107", timeout: 300000 },
+      "/editor": { target: "http://localhost:5107", timeout: 180000 }
     }
   }
 });

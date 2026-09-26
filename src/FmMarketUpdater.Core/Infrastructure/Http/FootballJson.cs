@@ -60,6 +60,28 @@ internal static class FootballJson
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
     }
 
+    public static int? GetInt(JsonElement parent, params string[] names)
+    {
+        if (!TryGet(parent, out var value, names))
+            return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+            return number;
+        if (int.TryParse(GetString(parent, names), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+        return null;
+    }
+
+    public static long? GetInt64(JsonElement parent, params string[] names)
+    {
+        if (!TryGet(parent, out var value, names))
+            return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+            return number;
+        if (long.TryParse(GetString(parent, names), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+        return null;
+    }
+
     public static DateOnly? GetDate(JsonElement parent, params string[] names)
     {
         return ParseDate(GetString(parent, names));

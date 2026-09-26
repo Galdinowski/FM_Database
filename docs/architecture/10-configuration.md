@@ -18,6 +18,7 @@ Não há `appsettings.Production.json`, user-secrets no repo, feature flags, nem
 | Variável | Uso | Confiança |
 |---|---|---|
 | `ApiFootball__ApiKey` | BYOK API-Football | PROVÁVEL (convenção Options) |
+| `Bzzoiro__ApiToken` | BYOK Bzzoiro football free | CONFIRMADA Options |
 | `Sportmonks__ApiToken` | BYOK Sportmonks Free | PROVÁVEL |
 | `ISports__ApiKey` | BYOK iSports trial | PROVÁVEL |
 | `Transfermarkt__Enabled` / `Transfermarkt__BaseUrl` | Liga o wrapper REST | CONFIRMADA Options |
@@ -30,9 +31,9 @@ Não há `appsettings.Production.json`, user-secrets no repo, feature flags, nem
 
 Registo em `ServiceCollectionExtensions.AddFmMarketUpdater`. Ver tabela Interface → Impl em [04-dependencies.md](04-dependencies.md).
 
-`ApiFootballOptions.SectionName = "ApiFootball"`.
+`ApiFootballOptions.SectionName = "ApiFootball"`. `BzzoiroOptions.SectionName = "Bzzoiro"` (token no header `Authorization: Token`).
 
-HttpClient factory aplica BaseUrl e, na API-Football, o header da chave. Tokens Sportmonks/iSports vão na query por pedido (não no DefaultRequestHeaders), para o log de 429 poder cortar a query.
+HttpClient factory aplica BaseUrl e, na API-Football / Bzzoiro, o header da chave. Tokens Sportmonks/iSports vão na query por pedido (não no DefaultRequestHeaders), para o log de 429 poder cortar a query.
 
 ## Carga dinâmica (não aparece no grafo estático de tipos)
 

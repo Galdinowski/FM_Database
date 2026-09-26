@@ -36,7 +36,7 @@ EditorXmlExporter                → ArgumentException lista vazia
                                  → InvalidOperationException from==to → middleware 400
 
 ApiFootballProvider.EnsureConfigured → InvalidOperationException → 400
-Sportmonks / iSports / Transfermarkt idem
+Bzzoiro / Sportmonks / iSports / Transfermarkt idem
 ResilientHttp status ≠ 2xx     → InvalidOperationException → 400
 ThrowIfApiError / envelope iSports → InvalidOperationException → 400
 EnsureSuccessStatusCode após retries → HttpRequestException → 500 (não tratado)

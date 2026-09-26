@@ -46,6 +46,14 @@ public sealed class TransferExportService : ITransferExportService
         return Export(synced);
     }
 
+    public async Task<TransferExportResult> BuildFromLatestTransfersAsync(
+        string? source,
+        CancellationToken cancellationToken)
+    {
+        var synced = await _matches.SyncLatestAsync(source, force: false, cancellationToken);
+        return Export(synced);
+    }
+
     public async Task<TransferExportResult> ExportConfirmedAsync(
         string? source,
         string? scopeKind,

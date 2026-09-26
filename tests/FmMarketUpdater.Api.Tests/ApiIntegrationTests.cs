@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using FmMarketUpdater.Core.Domain;
 
@@ -23,7 +24,33 @@ public sealed class CatalogApiTests : IClassFixture<ApiFactory>
         root.GetProperty("nations").GetInt32().Should().BeGreaterThan(100);
         root.GetProperty("fmPlayers").GetInt32().Should().BeGreaterThanOrEqualTo(0);
         root.GetProperty("defaultSource").ValueKind.Should().Be(JsonValueKind.Null);
-        root.GetProperty("providers").EnumerateArray().Should().HaveCount(4);
+        root.GetProperty("defaultLatestSource").ValueKind.Should().Be(JsonValueKind.Null);
+        root.GetProperty("providers").EnumerateArray().Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task Integrations_MarksUnconfiguredProvidersAsMissingKey()
+    {
+        var payload = await _client.GetFromJsonAsync<JsonElement>("/integrations");
+        var providers = payload.GetProperty("providers").EnumerateArray().ToList();
+        providers.Should().HaveCount(3);
+        providers.Select(p => p.GetProperty("status").GetString()).Should().AllBe("missing");
+        providers.Should().OnlyContain(p => p.GetProperty("freeTierNote").GetString()!.Length > 0);
+    }
+
+    [Fact]
+    public async Task TransferWindows_ListsEuropeArabAndSouthAmerica()
+    {
+        var payload = await _client.GetFromJsonAsync<JsonElement>("/transfers/windows");
+        var windows = payload.GetProperty("windows").EnumerateArray().ToList();
+        windows.Should().HaveCount(3);
+        windows.Select(w => w.GetProperty("id").GetString()).Should().Equal("europa", "arabe", "sul-americana");
+        windows[0].GetProperty("dateFrom").GetString().Should().Be("2026-06-15");
+        windows[0].GetProperty("dateTo").GetString().Should().Be("2026-09-15");
+        windows[1].GetProperty("dateFrom").GetString().Should().Be("2026-07-22");
+        windows[1].GetProperty("dateTo").GetString().Should().Be("2026-10-12");
+        windows[2].GetProperty("dateFrom").GetString().Should().Be("2026-07-09");
+        windows[2].GetProperty("dateTo").GetString().Should().Be("2026-09-11");
     }
 
     [Fact]
@@ -220,6 +247,7 @@ public sealed class ReviewFlowApiTests : IDisposable
     {
         var payload = await _client.GetFromJsonAsync<JsonElement>("/providers");
         payload.GetProperty("defaultSource").GetString().Should().Be(FootballSources.ApiFootball);
+        payload.GetProperty("defaultLatestSource").GetString().Should().Be(FootballSources.ApiFootball);
         payload.GetProperty("providers").EnumerateArray()
             .Should().Contain(p => p.GetProperty("source").GetString() == FootballSources.ApiFootball
                                    && p.GetProperty("configured").GetBoolean());
@@ -232,9 +260,114 @@ public sealed class ReviewFlowApiTests : IDisposable
         teams[0].GetProperty("name").GetString().Should().Be("Manchester City");
     }
 
+    [Fact]
+    public async Task Transfers_WithoutIds_ReturnsLatest()
+    {
+        var payload = await _client.GetFromJsonAsync<JsonElement>("/transfers?source=api-football");
+        payload.GetProperty("pageSize").GetInt32().Should().Be(20);
+        payload.GetProperty("total").GetInt32().Should().Be(1);
+        payload.GetProperty("items")[0].GetProperty("player").GetString().Should().Be("Neymar");
+    }
+
+    [Fact]
+    public async Task Transfers_FilterByPlayerName()
+    {
+        var miss = await _client.GetFromJsonAsync<JsonElement>("/transfers?source=api-football&player=Messi");
+        miss.GetProperty("total").GetInt32().Should().Be(0);
+
+        var hit = await _client.GetFromJsonAsync<JsonElement>("/transfers?source=api-football&player=Neymar");
+        hit.GetProperty("items")[0].GetProperty("player").GetString().Should().Be("Neymar");
+    }
+
+    [Fact]
+    public async Task Transfers_FilterByDateWindow()
+    {
+        var miss = await _client.GetFromJsonAsync<JsonElement>(
+            "/transfers?source=api-football&dateFrom=2018-01-01&dateTo=2018-01-31");
+        miss.GetProperty("total").GetInt32().Should().Be(0);
+
+        var hit = await _client.GetFromJsonAsync<JsonElement>(
+            "/transfers?source=api-football&dateFrom=2017-01-01&dateTo=2017-12-31");
+        hit.GetProperty("items")[0].GetProperty("player").GetString().Should().Be("Neymar");
+        hit.GetProperty("dateFrom").GetString().Should().Be("2017-01-01");
+        hit.GetProperty("dateTo").GetString().Should().Be("2017-12-31");
+    }
+
+    [Fact]
+    public async Task Transfers_RejectsInvertedDateWindow()
+    {
+        var response = await _client.GetAsync("/transfers?source=api-football&dateFrom=2026-09-09&dateTo=2026-08-01");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Sync_WithoutIds_UsesLatestFeed()
+    {
+        var sync = await _client.PostAsJsonAsync("/sync/transfers", new { source = FootballSources.ApiFootball });
+        sync.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await sync.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("count").GetInt32().Should().Be(1);
+        body.GetProperty("items")[0].GetProperty("scopeKind").GetString().Should().Be("latest");
+        body.GetProperty("items")[0].GetProperty("scopeId").GetString().Should().Be("current");
+    }
+
     public void Dispose()
     {
         _client.Dispose();
         _factory.Dispose();
+    }
+}
+
+public sealed class FootballManagerCatalogApiTests : IClassFixture<ApiFactory>
+{
+    private readonly HttpClient _client;
+
+    public FootballManagerCatalogApiTests(ApiFactory factory) => _client = factory.CreateClient();
+
+    [Fact]
+    public async Task FileImport_ThenLookupByFmUid()
+    {
+        using var content = new MultipartFormDataContent();
+        content.Add(new StringContent("GenieScout26"), "source");
+        content.Add(new StringContent("Player"), "entityType");
+        content.Add(new StringContent(
+            "Name,Unique ID,Nation,Club,Club ID\nVinícius Júnior,19302146,Brazil,Real Madrid,1736\n",
+            Encoding.UTF8,
+            "text/csv"), "file", "players.csv");
+
+        var imported = await _client.PostAsync("/api/admin/football-manager/import/file", content);
+        imported.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await imported.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("status").GetString().Should().Be(nameof(FmImportStatus.Completed));
+        body.GetProperty("insertedRecords").GetInt32().Should().Be(1);
+
+        var player = await _client.GetFromJsonAsync<JsonElement>("/api/football-manager/players/19302146");
+        player.GetProperty("fmUid").GetInt64().Should().Be(19302146);
+        player.GetProperty("normalizedName").GetString().Should().Be("vinicius junior");
+
+        var search = await _client.GetFromJsonAsync<JsonElement>("/api/football-manager/players/search?name=Vinícius");
+        search.GetArrayLength().Should().Be(1);
+
+        var club = await _client.GetFromJsonAsync<JsonElement>("/api/football-manager/clubs/1736");
+        club.GetProperty("name").GetString().Should().Be("Real Madrid");
+
+        var status = await _client.GetAsync($"/api/admin/football-manager/import/{body.GetProperty("importId").GetGuid()}");
+        status.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task FileImport_EmptyFile_IsBadRequest()
+    {
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent(Array.Empty<byte>()), "file", "players.csv");
+        var response = await _client.PostAsync("/api/admin/football-manager/import/file", content);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ImportPlayers_WithoutQuery_IsBadRequest()
+    {
+        var response = await _client.PostAsJsonAsync("/api/admin/football-manager/import/players", new { });
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 }

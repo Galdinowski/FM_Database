@@ -8,6 +8,7 @@ namespace FmMarketUpdater.Core.Infrastructure.Mapping;
 public sealed class JsonNameMapCatalog : IClubCatalog, INationCatalog, ICompetitionCatalog
 {
     private readonly List<NamedFmEntity> _all = [];
+    private readonly List<(NamedFmEntity Entity, string[] Tokens)> _scored = [];
     private readonly Dictionary<string, NamedFmEntity> _byNormalizedName = new(StringComparer.Ordinal);
     private readonly Dictionary<long, NamedFmEntity> _byShortId = [];
 
@@ -27,15 +28,15 @@ public sealed class JsonNameMapCatalog : IClubCatalog, INationCatalog, ICompetit
             var gender = ExtractGender(property.Name);
             var entity = new NamedFmEntity(property.Name, id, gender);
             _all.Add(entity);
+            _scored.Add((entity, NameNormalizer.Tokens(property.Name).ToArray()));
             _byShortId.TryAdd(id.ShortId, entity);
 
-            var normalized = NameNormalizer.Normalize(property.Name);
-            if (normalized.Length == 0)
-                continue;
-            AddNameIndex(normalized, entity);
             var withoutGender = NameNormalizer.Normalize(StripGender(property.Name));
-            if (withoutGender.Length > 0)
-                AddNameIndex(withoutGender, entity);
+            if (withoutGender.Length == 0)
+                continue;
+            AddNameIndex(withoutGender, entity);
+            if (gender is "men" or "women")
+                _byNormalizedName[withoutGender + " " + gender] = entity;
         }
     }
 
@@ -75,13 +76,18 @@ public sealed class JsonNameMapCatalog : IClubCatalog, INationCatalog, ICompetit
         if (tokens.Count == 0)
             return null;
 
-        foreach (var candidate in _all)
+        foreach (var (candidate, candidateTokens) in _scored)
         {
-            var candidateTokens = NameNormalizer.Tokens(candidate.Name);
-            var overlap = tokens.Count(t => candidateTokens.Contains(t));
+            var overlap = 0;
+            foreach (var token in tokens)
+            {
+                if (candidateTokens.Contains(token, StringComparer.Ordinal))
+                    overlap++;
+            }
+
             if (overlap == 0)
                 continue;
-            var score = overlap * 10 - Math.Abs(candidateTokens.Count - tokens.Count);
+            var score = overlap * 10 - Math.Abs(candidateTokens.Length - tokens.Count);
             if (score > bestScore)
             {
                 bestScore = score;

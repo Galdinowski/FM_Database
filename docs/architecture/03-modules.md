@@ -70,7 +70,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 | Tecnologia | `HttpClient`, `System.Text.Json` |
 | Responsabilidade | Retry 429/5xx, semáforo, parse flexível de JSON |
 | Localização | `Infrastructure/Http/` |
-| Dependentes | Quatro providers |
+| Dependentes | Cinco providers |
 
 ---
 
@@ -82,6 +82,19 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 | Tecnologia | `HttpClient`, `ResilientHttp`, `IOptions`, `ILogger` |
 | Responsabilidade | Plano free API-Football: teams/players/transfers |
 | Localização | `Infrastructure/ApiFootball/ApiFootballProvider.cs` |
+| Dependências | Application (`IFootballDataProvider`); Domain |
+| Dependentes | `FootballDataRouter` |
+
+---
+
+## Infrastructure.Bzzoiro
+
+| Campo | Valor |
+|---|---|
+| Tipo | Adapter HTTP |
+| Tecnologia | `HttpClient`, `ResilientHttp`, `IOptions`, `ILogger` |
+| Responsabilidade | Plano free Bzzoiro: search, squad, feed global de transfers atuais |
+| Localização | `Infrastructure/Bzzoiro/BzzoiroProvider.cs` |
 | Dependências | Application (`IFootballDataProvider`); Domain |
 | Dependentes | `FootballDataRouter` |
 

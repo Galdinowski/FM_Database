@@ -36,7 +36,7 @@ Detalhe: [01-technology-stack.md](01-technology-stack.md)
 | `FmMarketUpdater.Core` | Class library | `src/FmMarketUpdater.Core/` | Domínio, aplicação, infra, DI |
 | `FmMarketUpdater.Core.Tests` | xUnit + FluentAssertions | `tests/FmMarketUpdater.Core.Tests/` | unitários Core + SQLite |
 | `FmMarketUpdater.Api.Tests` | xUnit + FluentAssertions | `tests/FmMarketUpdater.Api.Tests/` | WebApplicationFactory |
-| `fm-market-updater-ui` | SPA | `frontend/` | Dois ecrãs: revisão / gerar XML |
+| `fm-market-updater-ui` | SPA | `frontend/` | Mercado, revisão, gerar XML, mapear database |
 | `FmMarketUpdater.slnx` | Solution | raiz | Agrupa src + tests; **não** inclui frontend |
 
 Índice: [indexes/projects.md](indexes/projects.md)
@@ -73,6 +73,15 @@ App.jsx (ReviewPage / XmlPage)
           → player_matches (REVIEW)
   → POST /matches/confirm
   → POST /export/confirmed → ChangeSetValidator → EditorXmlExporter
+
+Mapear database (sem fila de confirmação):
+  POST /database/map
+          → FmLiveDatabaseReader
+          → TransferSearchService
+          → DatabaseMapJoiner
+          → EditorXmlExporter
+  Uso (jogadores e times): [../mapeamento.md](../mapeamento.md)
+  Leitura de memória: [../database-map.md](../database-map.md)
 ```
 
 Índice: [indexes/components.md](indexes/components.md)

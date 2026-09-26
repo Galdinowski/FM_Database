@@ -17,9 +17,10 @@
 | TransferExportService | IFootballDataProvider | — (via router) | CONFIRMADA | — |
 | ApiFootballProvider | API-Football | HTTP | CONFIRMADA | ALTO |
 | SportmonksProvider | Sportmonks v3 | HTTP | CONFIRMADA | ALTO |
+| BzzoiroProvider | Bzzoiro Sports Data | HTTP | CONFIRMADA | ALTO |
 | ISportsProvider | iSports | HTTP | CONFIRMADA | MÉDIO |
 | TransfermarktProvider | transfermarkt-api REST | HTTP | CONFIRMADA | MÉDIO |
-| IFootballDataProvider | 4 adapters | DI Transient | CONFIRMADA | ALTO |
+| IFootballDataProvider | 5 adapters | DI Transient | CONFIRMADA | ALTO |
 | TransferExportService | IClubCatalog | ctor | CONFIRMADA | CRÍTICO |
 | TransferExportService | IPlayerIdentityStore | ctor | CONFIRMADA | ALTO |
 | TransferExportService | IEditorXmlExporter | ctor | CONFIRMADA | ALTO |
@@ -35,7 +36,7 @@
 | IClubCatalog | JsonNameMapCatalog (club) | DI Singleton | CONFIRMADA | CRÍTICO |
 | INationCatalog | JsonNameMapCatalog (nation) | DI Singleton | CONFIRMADA | BAIXO |
 | ICompetitionCatalog | JsonNameMapCatalog (competition) | DI Singleton | CONFIRMADA | BAIXO (sem uso) |
-| IFootballDataProvider | 4 adapters | DI Transient | CONFIRMADA | ALTO |
+| IFootballDataProvider | 5 adapters | DI Transient | CONFIRMADA | ALTO |
 | Infrastructure.* | Application contracts | implements | CONFIRMADA | MÉDIO |
 | Application | Domain | using | CONFIRMADA | BAIXO |
 | Application | Infrastructure | — | CONFIRMADA ausência | — |

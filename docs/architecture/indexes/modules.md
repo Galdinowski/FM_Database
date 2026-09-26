@@ -9,6 +9,7 @@
 | Http | Core | `Infrastructure/Http/` | ResilientHttp, FootballJson |
 | Mapping | Core | `Infrastructure/Mapping/` + `Data/mapping/` | Catálogo FMME |
 | ApiFootball | Core | `Infrastructure/ApiFootball/` | Cliente REST |
+| Bzzoiro | Core | `Infrastructure/Bzzoiro/` | Cliente REST + feed atual |
 | Sportmonks | Core | `Infrastructure/Sportmonks/` | Cliente Free |
 | ISports | Core | `Infrastructure/ISports/` | Cliente trial |
 | Transfermarkt | Core | `Infrastructure/Transfermarkt/` | Cliente wrapper |

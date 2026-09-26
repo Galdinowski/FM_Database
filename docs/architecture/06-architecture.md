@@ -60,7 +60,7 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 | Abstração | Impl atual | Segunda impl? |
 |---|---|---|
 | `IClubCatalog` / `INationCatalog` / `ICompetitionCatalog` | `JsonNameMapCatalog` | Não |
-| `IFootballDataProvider` | `ApiFootballProvider`, `SportmonksProvider`, `ISportsProvider`, `TransfermarktProvider` | Sim (4) |
+| `IFootballDataProvider` | `ApiFootballProvider`, `BzzoiroProvider`, `SportmonksProvider`, `ISportsProvider`, `TransfermarktProvider` | Sim (5) |
 | `IFootballDataRouter` | `FootballDataRouter` | Não |
 | `IEditorXmlExporter` | `EditorXmlExporter` | Não |
 | `IPlayerIdentityStore` | `SqlitePlayerIdentityStore` | Não |
@@ -79,7 +79,7 @@ Existem interfaces **só** para adapters com (potencial) substituição:
 | Porta | Adapter | Direção |
 |---|---|---|
 | Catálogo FM | `JsonNameMapCatalog` | inbound dados estáticos |
-| Mercado | 4× `IFootballDataProvider` + router | outbound REST |
+| Mercado | 5× `IFootballDataProvider` + router | outbound REST |
 | Persistência | identidades, `fm_players`, matches, cache, cursors | outbound SQLite |
 | Pack editor | `EditorXmlExporter` | outbound XML (ficheiro lógico) |
 
@@ -107,7 +107,7 @@ Exceção: `NameNormalizer` está em Application e é usado por Infrastructure �
 | `EditorXmlExporter` | stateless (usa `Random.Shared`) | baixo |
 | `MatchScorer` | pesos via `Matching` options | baixo |
 | `IAppMetrics` / `HttpCachePolicy` | contadores + TTL | baixo |
-| `ApiFootballProvider` / Sportmonks / iSports / Transfermarkt | `SemaphoreSlim` via ResilientHttp + HttpClient | concorrência HTTP |
+| `ApiFootballProvider` / Bzzoiro / Sportmonks / iSports / Transfermarkt | `SemaphoreSlim` via ResilientHttp + HttpClient | concorrência HTTP |
 
 `AppDbContext` / store / `TransferExportService` / `FootballDataRouter` são **Scoped**.
 Typed clients + `IFootballDataProvider` são **Transient**.

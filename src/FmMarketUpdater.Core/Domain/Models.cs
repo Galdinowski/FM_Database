@@ -149,7 +149,8 @@ public sealed record ClubChange(
     FmId FromClub,
     FmId ToClub,
     DateOnly? ContractExpires = null,
-    long? WeeklyWage = null);
+    long? WeeklyWage = null,
+    bool ReleaseContract = false);
 
 public sealed record ChangeSetIssue(string MatchKey, string Reason);
 

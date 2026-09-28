@@ -75,6 +75,12 @@ public static class FmPlayerLayout
     public static ulong AbilityAddress(ulong person, int dynamicOffset, bool potential) =>
         At(person, (potential ? AbilityPa : AbilityCa) + Relative(dynamicOffset));
 
+    public static ulong Shifted(ulong person, int dynamicOffset, int purePlayerOffset)
+    {
+        int delta = purePlayerOffset < 0 ? purePlayerOffset + Relative(dynamicOffset) : purePlayerOffset;
+        return At(person, delta);
+    }
+
     public static ulong At(ulong address, int delta)
     {
         ulong next = unchecked(address + (ulong)delta);

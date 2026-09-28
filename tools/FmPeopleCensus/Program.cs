@@ -45,6 +45,12 @@ if (args.Contains("--clubs"))
     return;
 }
 
+if (args.Contains("--competitions"))
+{
+    CompetitionProbe.Run(reader, modules, plugin, regions, sha256);
+    return;
+}
+
 var scan = OffsetTableScanner.Find(reader, regions, plugin);
 Console.WriteLine($"Offset-table candidates examined: {scan.Examined}");
 Console.WriteLine($"Best structural score: {scan.Best.Score} at 0x{scan.Best.Table:X}");

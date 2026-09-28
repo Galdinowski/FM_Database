@@ -104,7 +104,9 @@ internal static class ResponseMapper
         clubsUnresolved = result.ClubsUnresolved,
         transferError = result.TransferError,
         xml = result.Xml,
-        rows = result.Rows
+        rows = result.Rows,
+        databaseId = result.SavedDatabaseId,
+        databaseLabel = result.SavedDatabaseLabel
     };
 
     public static object Import(FmImportResult result) => new

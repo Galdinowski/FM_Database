@@ -4,50 +4,50 @@ Documento técnico da aba **Mapear database**. Descreve o que o código faz hoje
 
 Como usar esta aba, e como a Revisão mapeia jogador e time de outra forma, está em [`mapeamento.md`](mapeamento.md).
 
-A aba não abre o ficheiro `.fmf`. Pede ao Football Manager, já em execução, que tenha a database materializada na memória, lê essa memória em modo só de leitura e cruza o resultado com as transferências recentes da fonte escolhida. O produto final é o mesmo XML de mudança de clube que o Pre-Game Editor já importa.
+A aba não abre o ficheiro `.fmf`. A extração pede ao Football Manager, já em execução, que tenha a database materializada na memória, lê essa memória em modo só de leitura e grava jogadores e clubes no SQLite local. O mapeamento seguinte usa essa cópia, até cinco, e cruza com as transferências de uma revisão salva. O jogo pode estar fechado. O produto final é o mesmo XML de mudança de clube que o Pre-Game Editor já importa.
 
 ## Onde começa
 
 | Peça | Ficheiro |
 |---|---|
-| Aba | `frontend/src/App.jsx`, `DatabasePage` |
-| Pedido | `POST /database/map` em `src/FmMarketUpdater.Api/Program.cs` |
-| Orquestração | `DatabaseMapService.MapAsync` |
-| Leitura do processo | `FmLiveDatabaseReader.Read` |
+| Aba | `frontend/src/pages/DatabasePage.jsx` |
+| Consulta | `frontend/src/pages/BrowsePage.jsx`, `GET /databases/{id}/browse` |
+| Extração | `POST /databases/extract` |
+| Cópias salvas | `GET /databases`, `DELETE /databases/{id}` — no máximo 5 |
+| Pedido de cruzamento | `POST /database/map` com `reviewId` e `databaseId` |
+| Orquestração | `SavedDatabaseArchive.ExtractAsync`, `DatabaseMapService.MapReviewAsync` |
+| Leitura do processo | `FmLiveDatabaseReader.Read`, só na extração |
+| Persistência | `saved_databases`, `saved_database_players`, `saved_database_clubs` em `app.db` |
 | Cruzamento | `DatabaseMapJoiner.Join` |
 | XML | `EditorXmlExporter.ExportClubChanges` |
 
-Ao abrir a aba, a UI espera a fonte de transferências mais recentes (a que `supportsLatestTransfers` e está configurada) e envia um `POST` com `{ "source": "..." }`. O proxy do Vite para `/database` tem timeout de 300 segundos, porque a leitura da memória leva dezenas de segundos. O cruzamento usa o snapshot inteiro já salvo; a paginação fica na tabela da aba. **Mapear de novo** repete o mesmo pedido.
+A UI deixa escolher **Jogo aberto** ou uma database já gravada. A primeira leitura com o jogo aberto grava jogadores, clubes e UIDs. **Mapear** com uma cópia escolhida não abre o processo. O proxy do Vite para `/databases` e `/database` tem timeout de 300 segundos, porque a leitura da memória leva dezenas de segundos.
 
-O fluxo de **Revisão** e **Gerar XML** continua separado: esse caminho exige confirmação manual e não usa esta leitura de memória.
+**Gerar XML** usa a mesma escolha: jogo aberto, ou uma cópia salva. Sem cópia, o jogo tem de estar aberto.
 
 ## Sequência
 
 ```text
 fm.exe aberto, database carregada
         ↓
+POST /databases/extract
+        ↓
 OpenProcess só leitura (0x1410)
         ↓
 SHA-256 + versão do executável
         ↓
-game_plugin.dll
+censo de pessoas e clubes
         ↓
-tabela de catálogos (pontuação estrutural)
+SQLite: até 5 databases salvas
         ↓
-vetor global de pessoas
+POST /database/map { reviewId, databaseId }
         ↓
-RTTI: ACTUAL_PLAYER / resto
-        ↓
-UID + nome + sobrenome
-        ↓
-transferências recentes da fonte
-        ↓
-nome normalizado único + nome completo ou curto do vetor de clubes
+cópia salva + transferências da revisão
         ↓
 XML <record> / db_changes do Pre-Game Editor
 ```
 
-Nada neste caminho escreve no processo do jogo, no SQLite de matches, nem nos `.dat` oficiais.
+A extração é a única etapa que precisa do `fm.exe`. O cruzamento lê a cópia. Nada neste caminho escreve no processo do jogo nem nos `.dat` oficiais. A cópia também não substitui `fm_players`.
 
 ## 1. Abrir o processo
 
@@ -164,37 +164,40 @@ Isto só é usado para quem passou como jogador. Os offsets foram medidos na bui
 | UID | pessoa `+0x0C` | `u32`. É o Unique ID curto do FM. O XML usa a forma longa `uid * 4_294_967_297` (`FmId.FromShort`) |
 | Nome | pessoa `+0x50` | ponteiro → ponteiro → `u32` comprimento + UTF-8 |
 | Sobrenome | pessoa `+0x58` | a mesma cadeia |
+| Nome comum | pessoa `+0x60` | a mesma cadeia. Vazio na maior parte das pessoas; só entra se tiver letra, no máximo 40 caracteres e no máximo 4 palavras |
 
-Comprimento 0 ou acima de 96, caractere de controlo, ou texto sem letra: o campo fica vazio. O nome comum em `+0x60` foi sondado e não passou (4 em 40); o código não o lê.
+Comprimento 0 ou acima de 96, caractere de controlo, ou texto sem letra: o campo fica vazio. O nome comum em `+0x60` falhou o limiar de 20 em 40 porque a maioria dos jogadores não tem apelido separado. O censo lê o campo na mesma e usa-o quando o texto é plausível.
 
 `VIRTUAL_PLAYER` entra no censo como jogador, mas o par `+0x50` / `+0x58` veio vazio nos 1.555 casos medidos. `DatabaseMapJoiner.IsNamedActual` exige o texto `ACTUAL_PLAYER` no tipo e pelo menos uma letra no nome. Virtuais ficam de fora do cruzamento. Entram `ACTUAL_PLAYER` e `ACTUAL_PLAYER_AND_NON_PLAYER`.
 
 Depois do censo, se houver menos de 1.000 jogadores com nome, a leitura falha por inteiro. Não se exporta uma tabela que não tenha validado os nomes.
 
-O clube atual do jogador não é lido do objeto da pessoa. O catálogo de clubes é lido do slot `+0x0F8`: UID em `+0x0C`, nome completo em `+0xC0` e nome curto em `+0xC8`. CA, PA, atributos, contrato, nacionalidade e posições também não.
+O clube atual do jogador é o UID do clube do time em que ele está: ponteiro de time em `pessoa - 0x158`, ou, se esse time não estiver no vetor, o time do contrato em `registration + 0x10` (`registration` em `pessoa + 0xA8`). Serve para desempatar homónimos. O catálogo de clubes continua a vir do slot `+0x0F8`: UID em `+0x0C`, nome completo em `+0xC0` e nome curto em `+0xC8`. CA, PA, atributos, nacionalidade e posições não entram neste cruzamento.
 
-## 5. Transferências recentes
+## 5. Transferências que entram no cruzamento
 
-Com a lista de jogadores em mão, `DatabaseMapService` chama `ITransferSearchService.SearchAsync` sem filtro de clube, liga ou jogador. A fonte é a do pedido, ou a fonte padrão de feed atual (`DefaultLatestSource`) se o corpo vier vazio.
+A aba envia sempre `reviewId`. `DatabaseMapService.MapReviewAsync` lê a revisão salva inteira (`IReviewArchive.TransfersAsync`: faixa do XML e incompletos) e junta com a cópia. Não volta a pedir a Bzzoiro. A página de 20 do Mercado não entra nesta conta.
 
-A janela é a do snapshot já salvo da fonte (`TransferDateWindow`): na Bzzoiro, a última atualização do mercado. O cruzamento lê esse snapshot inteiro. A página de 20 do mercado não entra nesta conta. Numa execução de 25 de setembro de 2026 isso foram 5.547 transferências entre 26/08/2026 e 25/09/2026.
+`POST /reviews/{id}/xml` (aba Gerar XML) lê só a faixa `xml` dessa revisão e usa o mesmo `DatabaseMapJoiner`.
 
-Se a fonte falhar (sem chave, sem feed global, erro HTTP), a leitura da memória já feita não se perde. A resposta traz `transferError` e XML vazio. A aba mostra o erro e as contagens de pessoas.
+Sem `reviewId`, `MapAsync` ainda existe: chama `ITransferSearchService.ListAllAsync` no snapshot da fonte. A UI não usa esse ramo. Se a fonte falhar, a cópia já gravada mantém-se e a resposta traz `transferError`.
 
 ## 6. Como um movimento entra no XML
 
-`DatabaseMapJoiner.Join` não usa o `MatchScorer` da aba Revisão. Nome sozinho pontua 30 nesse scorer, abaixo do mínimo de revisão (50), porque o censo não traz data de nascimento nem nacionalidade. O cruzamento desta aba é outro:
+`DatabaseMapJoiner.Join` não usa o `MatchScorer` da aba Revisão. O censo não traz data de nascimento nem nacionalidade. O cruzamento usa o nome legal, o nome comum e o clube atual lidos na memória:
 
-1. Normaliza o nome com `NameNormalizer`: minúsculas, sem acentos, espaços colapsados. `"Kylian Mbappé"` e `"Kylian Mbappe"` caem na mesma chave.
-2. Agrupa os jogadores com nome por essa chave.
-3. Percorre as transferências da data mais recente para a mais antiga.
-4. Sem chave, ou sem ninguém na database com esse nome: `sem jogador na database`.
-5. Dois ou mais jogadores com o mesmo nome normalizado: `nome ambíguo na database`. Nenhum deles é exportado. Não se escolhe um ao acaso.
-6. Um único jogador: se o UID já entrou por uma transferência mais recente, a mais antiga fica na tabela como `já coberto por transferência mais recente` e não entra no XML.
-7. `LiveClubIndex` traduz o nome do clube de origem e o de destino para o Unique ID lido na database aberta. Entram o nome completo (`+0xC0`) e o nome curto (`+0xC8`), ambos normalizados. A chave tem de ser igual. Clubes femininos não entram no índice. Se dois masculinos partilham o nome, fica o de reputação estritamente maior. Empate sem esse desempate, ou IDs iguais nos dois lados: `clube FM não resolvido`. Não há palpite por palavras e o `club.json` não entra neste caminho.
-8. Caso contrário gera um `ClubChange` e a linha fica `exportado`.
+1. Normaliza com `NameNormalizer`: minúsculas, sem acentos, espaços colapsados. `"Kylian Mbappé"` e `"Kylian Mbappe"` caem na mesma chave.
+2. Indexa cada jogador pelo nome legal (`primeiro + apelido`), pelo nome comum, e por cada palavra desses nomes com 3 ou mais letras. Partículas (`de`, `da`, `dos`, `van`) não contam como palavra.
+3. Resolve origem e destino no `LiveClubIndex` antes de escolher a pessoa, para o clube poder desempatar.
+4. Com duas ou mais palavras, olha primeiro o plantel do clube de origem. Entra quem tem o primeiro nome e o último nome da API, com nome do meio ou partícula no meio (`Pedro Lima` casa com `Pedro Henrique de Lima`). Se houver o nome exato e uma variação mais longa, fica o exato. Dois no mesmo clube de origem: `nome ambíguo na database`. Sem ninguém na origem, segue a chave inteira e o clube de destino.
+5. Sem chave inteira, e com duas ou mais palavras: entra o jogador cujo nome contém todas as palavras da API (`Iago Borduchi` dentro de `Iago Amaral Borduchi`). Se ninguém contiver todas, aceita o nome da database quando é o da API menos uma palavra do meio e o primeiro e o último token coincidem (`Alan Franco` para `Alan Javier Franco`). Outra vez, o clube atual desempata.
+6. Uma palavra só (`Maik`, `Moreira`, `Marcão`) não faz busca por inclusão. Tem de ser o nome comum, o apelido ou o primeiro nome. `Maik` não casa com `Maikon`.
+7. Sem candidato: `sem jogador na database`. Vários candidatos que o clube não separa: `nome ambíguo na database`.
+8. Percorre as transferências da data mais recente para a mais antiga. Se o UID já entrou, a mais antiga fica `já coberto por transferência mais recente`.
+9. `LiveClubIndex` traduz origem e destino para o UID do vetor de clubes. Clubes femininos ficam de fora. A chave exata do nome completo ou curto continua a valer. Se falhar, compara de novo sem sufixo de base (`U20`, `Sub-20`) e sem designação (`FC`, `CF`, `SC`, `EC`). `Getafe` acerta `Getafe CF`. `São Paulo U20` acerta `São Paulo`. `FC København` também procura `FC Copenhagen` / `Copenhaga`. `Wolverhampton` também procura `Wolves`. Se ainda assim só um clube masculino contiver as palavras (ou o nome do clube couber nas palavras da API), usa esse. Dois masculinos com o mesmo nome: o de reputação estritamente maior. Empate, ou destino vazio que não é saída (`Unknown`, `Retired`): `clube FM não resolvido`. `No team`, `Without Club`, `sem clube` ou `livre`: rescisão. O XML grava `contract.club` com `DBID` `-1` (sem clube) e a origem no `odvl`. O jogador fica sem time. Origem e destino no mesmo UID: `mesmo clube na database`. Subir da base para o time principal não muda o clube no FM. O `club.json` não entra neste caminho.
+10. Caso contrário gera um `ClubChange` e a linha fica `exportado`.
 
-O clube vem do vetor de clubes da database aberta, não do `club.json`. O nome que a fonte mandou tem de ser igual ao nome completo ou ao nome curto. `São Paulo` acerta o clube masculino cujo nome curto é esse; o feminino é ignorado.
+O clube do XML vem do vetor de clubes da database aberta, não do `club.json`. O clube atual da pessoa só escolhe qual homónimo é o jogador. `São Paulo` acerta o masculino cujo nome curto é esse; o feminino é ignorado.
 
 Na execução medida: 411 exportados, 85 ambíguos, 3.955 sem jogador na database, 1.010 com clube por resolver. A resposta HTTP devolve todas as linhas. A aba pagina de 40 em 40 e filtra por jogador, clube, liga, estado e datas em cima dessa lista, sem reler o `fm.exe`. O XML leva todos os `ClubChange`.
 
@@ -205,17 +208,46 @@ Na execução medida: 411 exportados, 85 ambíguos, 3.955 sem jogador na databas
 - `database_table_type` = pessoa (`FmEditorConstants.PersonTableType`, 1);
 - `db_unique_id` = Unique ID longo do jogador;
 - `property` = clube do contrato (`ClubPropertyId`);
-- `new_value` = clube de destino (`Ttea` longo e `DBID` curto);
+- `new_value` = clube de destino (`Ttea` longo e `DBID` curto). Na rescisão, só `DBID` `-1`;
 - `odvl` = clube de origem, só o `Ttea` longo;
 - versão, ramo e database **2620** (`orvs` / `svvs`), como no resto do projeto.
 
 A aba descarrega o texto como `fm26-database-map.xml`. A importação no Editor, o FMF e o save novo são manuais, iguais ao fluxo já documentado no README.
 
+## 8. Nome e características da competição
+
+O mesmo bloco de catálogos tem o vetor de competições no slot `+0x100`. Na build medida (`6000.0.52`, SHA-256 `3653C97F…FF73`) esse vetor tinha **8223** objetos `COMP@db`. **8066** tinham nome legível. Cada objeto segue o mesmo padrão dos clubes: UID em `+0x0C`, texto com ponteiro para string de comprimento.
+
+| Offset | Campo | Exemplo |
+|---|---|---|
+| `+0x0C` | id único curto | Premier League inglesa `11`; Copa Libertadores `102415` |
+| `+0x30` | `1` nacional, `0` internacional | Premier League `1`; Libertadores `0` |
+| `+0x40` | nome completo | `Copa Libertadores da América`, `Sky Bet Championship` |
+| `+0x48` | nome curto | `Copa Libertadores`, `Premier League` |
+| `+0x58` | ponteiro de continente | `Europeu`, `Sul Americano` |
+| `+0x60` | ponteiro de país | vazio nas copas continentais |
+| `+0xF8` | tipo | `0` divisão principal, `1` divisão inferior, `2` copa nacional, `21` copa continental |
+| `+0xF9` | gênero | `0` masculino, `1` feminino |
+
+O país traz o nome no idioma da database em `+0x18` (`Inglaterra`) e a sigla estável em `+0x28` (`ENG`). O continente também sai traduzido.
+
+O `competition.json` só tem nome e id (1825 entradas). O nome `Premier League` desse ficheiro é o id `13109924`, que nesta database é a liga de Gana (`First Capital Plus Premier League`). A Premier League de Inglaterra é o id `11`. A Libertadores (`102415`) está no vetor ao vivo e não está nesse JSON. Nomes curtos repetem-se: `Bundesliga` é a da Alemanha no id `22` e a da Áustria no id `136543`.
+
+Para ligar um texto externo ao objeto: compara o nome curto e, se houver mais de um, exige a sigla do país. Sem país, usa o continente e o gênero. `Premier League` + `ENG` é o id `11`. `Libertadores` sem país, continente sul-americano e gênero masculino é o id `102415`. O nome completo traz o patrocinador da database carregada (`Serie A Enilive`, `La Liga Santander` no id `67`).
+
+A sonda, com o `fm.exe` aberto e a database carregada:
+
+```text
+dotnet run --project tools/FmPeopleCensus -- --competitions
+```
+
+`ICompetitionCatalog` continua sem consumidor na API. O vetor ao vivo é a fonte que tem país, continente, tipo e gênero.
+
 ## O que esta feature não faz
 
 - Não compara dois snapshots para descobrir jogadores criados por um `.fmf`.
-- Não grava a lista lida da memória no SQLite. O catálogo `fm_players` da aba Revisão não é substituído.
+- Grava o censo lido da memória nas tabelas `saved_databases`, `saved_database_players` e `saved_database_clubs`, no máximo cinco cópias. Não substitui o catálogo `fm_players` da aba Revisão.
 - Não confirma matches na fila de revisão.
-- Não lê o ponteiro de clube dentro do objeto do jogador. A origem e o destino vêm do nome da transferência, resolvido nos nomes do vetor de clubes.
+- Não usa o clube atual da pessoa como origem ou destino do XML. Esse UID só desempata homónimos. Origem e destino continuam a ser os nomes da transferência, resolvidos no vetor de clubes.
 - Não trata build nova como equivalente a `6000.0.52.8888375` sem a pontuação estrutural e sem pelo menos 1.000 nomes válidos.
-- Não escreve na memória do `fm.exe`.
+- Não escreve na memória do `fm.exe`. Isso é o Editor ao vivo (`PUT /editor/players/{uid}`, `WriteProcessMemory`). Esta aba continua só com `PROCESS_VM_READ`.

@@ -21,8 +21,11 @@ export default defineConfig({
       "/catalog": "http://localhost:5107",
       "/metrics": "http://localhost:5107",
       "/paths": "http://localhost:5107",
+      "/databases": { target: "http://localhost:5107", timeout: 300000 },
       "/database": { target: "http://localhost:5107", timeout: 300000 },
-      "/editor": { target: "http://localhost:5107", timeout: 180000 }
+      "/editor": { target: "http://localhost:5107", timeout: 180000 },
+      "/window": { target: "http://localhost:5107", timeout: 1800000 },
+      "/reviews": { target: "http://localhost:5107", timeout: 1800000 }
     }
   }
 });

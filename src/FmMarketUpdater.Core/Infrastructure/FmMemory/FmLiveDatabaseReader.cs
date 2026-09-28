@@ -10,7 +10,9 @@ namespace FmMarketUpdater.Core.Infrastructure.FmMemory;
 /// Read-only census of the FM26 people vector in game_plugin.dll.
 /// Offsets below were measured on file version 6000.0.52.8888375
 /// (SHA-256 3653C97F9CCEC2BE28EDC4FAAE67304B5B6C26733F2F07DEA3E7C591D3B9FF73):
-/// people slot +0x150, vector +0x80, UID +0x0C, first name +0x50, surname +0x58.
+/// people slot +0x150, vector +0x80, UID +0x0C, first name +0x50, surname +0x58,
+/// common name +0x60 (empty for most people). Current club comes from the team
+/// pointer at person-0x158, or the contract team at registration+0x10.
 /// Club slot +0x0F8, same vector, UID +0x0C, full name +0xC0, short name +0xC8
 /// (single length-prefixed UTF-8). A different executable is accepted only when
 /// the same structural score and the name samples succeed.
@@ -46,11 +48,11 @@ public sealed class FmLiveDatabaseReader : IFmLiveDatabase
                 throw new InvalidOperationException("A tabela global de pessoas não validou nesta build do FM.");
             var people = PeopleTable.Read(reader, table);
             cancellationToken.ThrowIfCancellationRequested();
-            var players = Census.Read(reader, modules, people, cancellationToken);
-            if (players.Count(player => DatabaseMapJoiner.IsNamedActual(new FmMappedPlayer(player.Uid, player.FirstName, player.LastName, player.Type))) < 1000)
-                throw new InvalidOperationException("A tabela foi encontrada, mas os nomes dos jogadores não validaram nesta build.");
             var teams = Census.ReadClubTeams(reader, PeopleTable.ReadSlot(reader, table.Table + (ulong)FmPlayerLayout.TeamSlot, "times"), cancellationToken);
-            var clubs = Census.ReadClubs(reader, modules, PeopleTable.ReadSlot(reader, table.Table + 0x0F8, "clubes"), teams, cancellationToken);
+            var players = Census.Read(reader, modules, people, teams.ClubByTeam, cancellationToken);
+            if (players.Count(DatabaseMapJoiner.IsNamedActual) < 1000)
+                throw new InvalidOperationException("A tabela foi encontrada, mas os nomes dos jogadores não validaram nesta build.");
+            var clubs = Census.ReadClubs(reader, modules, PeopleTable.ReadSlot(reader, table.Table + 0x0F8, "clubes"), teams.ByClub, cancellationToken);
             return new FmLiveDatabaseSnapshot(
                 version.FileVersion ?? "",
                 version.ProductVersion ?? "",
@@ -244,6 +246,7 @@ static class Census
         ProcessReader reader,
         List<ModuleInfo> modules,
         ulong[] pointers,
+        IReadOnlyDictionary<ulong, uint> clubByTeam,
         CancellationToken cancellationToken)
     {
         var cache = new Dictionary<ulong, Classification>();
@@ -273,16 +276,21 @@ static class Census
                 uid,
                 ReadName(reader, person, 0x50) ?? "",
                 ReadName(reader, person, 0x58) ?? "",
-                classification.Name));
+                classification.Name,
+                ReadCommon(reader, person) ?? "",
+                CurrentClub(reader, person, clubByTeam)));
         }
 
         return players;
     }
 
-    public static Dictionary<uint, ClubTeams> ReadClubTeams(ProcessReader reader, ulong[] teams, CancellationToken cancellationToken)
+    public readonly record struct TeamCensus(Dictionary<uint, ClubTeams> ByClub, Dictionary<ulong, uint> ClubByTeam);
+
+    public static TeamCensus ReadClubTeams(ProcessReader reader, ulong[] teams, CancellationToken cancellationToken)
     {
         var femaleByCompetition = new Dictionary<ulong, bool>();
         var byClub = new Dictionary<uint, (int Reputation, int Teams, int Female)>();
+        var clubByTeam = new Dictionary<ulong, uint>();
         int teamCount = 0;
         int femaleCount = 0;
         for (int index = 0; index < teams.Length; index++)
@@ -298,6 +306,7 @@ static class Census
             uint clubUid = reader.ReadU32(club.Value + 0x0C) ?? 0;
             if (clubUid == 0)
                 continue;
+            clubByTeam[team] = clubUid;
             int reputation = reader.ReadU16(team + FmPlayerLayout.TeamReputation) ?? 0;
             bool female = false;
             ulong? competition = reader.ReadU64(team + FmPlayerLayout.TeamCompetition);
@@ -318,9 +327,10 @@ static class Census
         }
 
         bool trustGender = femaleCount * 5 <= teamCount * 2;
-        return byClub.ToDictionary(
+        var byClubId = byClub.ToDictionary(
             pair => pair.Key,
             pair => new ClubTeams(pair.Value.Reputation, trustGender && pair.Value.Female > 0 && pair.Value.Female == pair.Value.Teams));
+        return new TeamCensus(byClubId, clubByTeam);
     }
 
     public static List<FmMappedClub> ReadClubs(
@@ -473,6 +483,29 @@ static class Census
         return value;
     }
 
+    private static string? ReadCommon(ProcessReader reader, ulong person)
+    {
+        string? value = ReadName(reader, person, 0x60);
+        if (value is null || value.Length > 40 || value.Any(char.IsDigit))
+            return null;
+        int words = NameNormalizer.Tokens(value).Count;
+        return words is 0 or > 4 ? null : value;
+    }
+
+    private static long CurrentClub(ProcessReader reader, ulong person, IReadOnlyDictionary<ulong, uint> clubByTeam)
+    {
+        if (clubByTeam.Count == 0 || person <= 0x158)
+            return 0;
+        ulong playing = reader.ReadU64(person - 0x158) ?? 0;
+        if (clubByTeam.TryGetValue(playing, out uint playingClub))
+            return playingClub;
+        ulong? registration = reader.ReadU64(person + (ulong)FmPlayerLayout.Registration);
+        if (registration is null or < 0x10000 || (registration.Value & 7) != 0)
+            return 0;
+        ulong team = reader.ReadU64(registration.Value + 0x10) ?? 0;
+        return clubByTeam.TryGetValue(team, out uint contracted) ? contracted : 0;
+    }
+
     private static string? ReadCString(ProcessReader reader, ulong address)
     {
         byte[]? bytes = reader.Read(address, 128);
@@ -584,6 +617,12 @@ sealed class ProcessReader : IDisposable
     {
         var bytes = Read(address, 4);
         return bytes is null ? null : BitConverter.ToUInt32(bytes);
+    }
+
+    public int? ReadI32(ulong address)
+    {
+        var bytes = Read(address, 4);
+        return bytes is null ? null : BitConverter.ToInt32(bytes);
     }
 
     public ushort? ReadU16(ulong address)

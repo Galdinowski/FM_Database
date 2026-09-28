@@ -27,7 +27,7 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
         xml.AppendLine("\t<list id=\"db_changes\">");
         foreach (var change in changes)
         {
-            if (change.FromClub.ShortId == change.ToClub.ShortId)
+            if (!change.ReleaseContract && change.FromClub.ShortId == change.ToClub.ShortId)
                 throw new InvalidOperationException($"Player {change.Player.ShortId} from/to club are the same ({change.ToClub.ShortId}).");
 
             xml.AppendLine("\t\t<record>");
@@ -35,8 +35,14 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
             xml.AppendLine($"\t\t\t<large id=\"db_unique_id\" value=\"{change.Player.LongId}\"/>");
             xml.AppendLine($"\t\t\t<unsigned id=\"property\" value=\"{FmEditorConstants.ClubPropertyId}\"/>");
             xml.AppendLine("\t\t\t<record id=\"new_value\">");
-            xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.ToClub.LongId}\"/>");
-            xml.AppendLine($"\t\t\t\t<integer id=\"DBID\" value=\"{change.ToClub.ShortId}\"/>");
+            if (change.ReleaseContract)
+                xml.AppendLine("\t\t\t\t<integer id=\"DBID\" value=\"-1\"/>"); // None: rescinde o contrato e deixa o jogador sem clube
+            else
+            {
+                xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.ToClub.LongId}\"/>");
+                xml.AppendLine($"\t\t\t\t<integer id=\"DBID\" value=\"{change.ToClub.ShortId}\"/>");
+            }
+
             xml.AppendLine("\t\t\t</record>");
             xml.AppendLine($"\t\t\t<integer id=\"version\" value=\"{FmEditorConstants.XmlVersion}\"/>");
             xml.AppendLine($"\t\t\t<integer id=\"db_random_id\" value=\"{DeterministicRandomId(change, local)}\"/>");
@@ -44,6 +50,8 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
             xml.AppendLine($"\t\t\t\t<large id=\"Ttea\" value=\"{change.FromClub.LongId}\"/>");
             xml.AppendLine("\t\t\t</record>");
             xml.AppendLine("\t\t</record>");
+            if (change.ReleaseContract)
+                continue;
             AppendContract(xml, change, local);
             AppendWage(xml, change, local);
         }
@@ -106,7 +114,7 @@ public sealed class EditorXmlExporter : IEditorXmlExporter
     internal static int DeterministicRandomId(ClubChange change, DateTimeOffset generatedAt, uint property)
     {
         var material = property == FmEditorConstants.ClubPropertyId
-            ? $"{change.Player.LongId}:{change.FromClub.LongId}:{change.ToClub.LongId}:{generatedAt:yyyyMMdd}"
+            ? $"{change.Player.LongId}:{change.FromClub.LongId}:{(change.ReleaseContract ? "release" : change.ToClub.LongId)}:{generatedAt:yyyyMMdd}"
             : $"{change.Player.LongId}:{property}:{generatedAt:yyyyMMdd}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(material));
         var value = BinaryPrimitives.ReadInt32BigEndian(hash.AsSpan(0, 4)) & 0x7fffffff;

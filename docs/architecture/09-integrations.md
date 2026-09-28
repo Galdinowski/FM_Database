@@ -44,6 +44,8 @@ https://sports.bzzoiro.com/api/v2/
 | Cobertura free | Football API: 30+ ligas incluindo Big 5, Brasileirão, MLS. O add-on pago é ténis/CS2/etc., não o futebol. |
 | Quota free | 7.500 req/dia. Um carregamento percorre todas as páginas do `count`; HTTP cache 12h. `date_to` capado a hoje. |
 
+A aba Mercado não passa pelo router. `PublishedWindowService` lê só `IBzzoiroWindowFeed` (`transfers` por `date_from` / `date_to`), grava retoma em `window_slots` kind `resume` e publica em kind `published`.
+
 Licença: uso interno / display na app local. Sem republicar o dump cru.
 
 ---

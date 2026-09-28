@@ -49,12 +49,6 @@ internal sealed class ResilientHttp
             using var response = await SendWithRetryAsync(relative, cancellationToken);
             var remaining = ReadQuotaRemaining(response);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (_cache is not null)
-            {
-                var ttl = _policy?.ForRelative(relative) ?? TimeSpan.FromHours(12);
-                await _cache.SetAsync(_providerName, FootballJson.CacheKey(relative), body, ttl, cancellationToken);
-            }
-
             return (JsonDocument.Parse(body), remaining);
         }
         finally

@@ -45,6 +45,33 @@ public sealed class FmLiveEditor : IFmLiveEditor
             return ReadSheet(game.Reader, uid, person, cache);
         }, cancellationToken), cancellationToken);
 
+    public Task<FmClubSheet> ReadClubAsync(uint uid, CancellationToken cancellationToken) =>
+        Task.Run(() => WithGame(write: false, game =>
+        {
+            var cache = RequireCache(game);
+            var (club, team) = LocateClub(game.Reader, cache, uid);
+            return FmClubMemory.Read(game.Reader, uid, club, team);
+        }, cancellationToken), cancellationToken);
+
+    public Task<FmClubSheet> WriteClubAsync(uint uid, FmClubWrite write, CancellationToken cancellationToken) =>
+        Task.Run(() => WithGame(write: true, game =>
+        {
+            var cache = RequireCache(game);
+            var (club, team) = LocateClub(game.Reader, cache, uid);
+            FmClubMemory.Apply(game.Reader, club, team, write);
+            return FmClubMemory.Read(game.Reader, uid, club, team);
+        }, cancellationToken), cancellationToken);
+
+    static (ulong Club, ulong Team) LocateClub(ProcessReader reader, RosterCache cache, uint uid)
+    {
+        if (!cache.SeniorByClub.TryGetValue(uid, out uint teamUid) || !cache.ByTeam.TryGetValue(teamUid, out var target))
+            throw new InvalidOperationException("Esse clube não está no elenco lido. Leia o elenco de novo.");
+        ulong club = reader.ReadU64(FmPlayerLayout.At(target.Address, FmPlayerLayout.TeamClub)) ?? 0;
+        if (club < 0x10000 || (club & 7) != 0 || (reader.ReadU32(club + 0x0C) ?? 0) != uid)
+            throw new InvalidOperationException("O clube mudou de endereço. Leia o elenco de novo.");
+        return (club, target.Address);
+    }
+
     FmEditorRoster LoadRoster(bool refresh, CancellationToken cancellationToken)
     {
         _gate.Wait(cancellationToken);
@@ -112,6 +139,7 @@ public sealed class FmLiveEditor : IFmLiveEditor
         var squads = IndexSquads(game.Reader, table, cancellationToken);
         var vtables = new Dictionary<ulong, int?>();
         var byUid = new Dictionary<uint, ulong>();
+        var indexed = new List<(ulong Person, int Dynamic, int CurrentAbility)>();
         var players = new List<FmEditorPlayer>();
         for (int index = 0; index < people.Pointers.Length; index++)
         {
@@ -144,16 +172,19 @@ public sealed class FmLiveEditor : IFmLiveEditor
             }
 
             players.Add(new FmEditorPlayer(uid, name, ca.Value, pa.Value, clubUid, teamUid));
+            indexed.Add((person, dynamic.Value, ca.Value));
         }
 
         if (players.Count < 1000)
             throw new InvalidOperationException("A tabela foi encontrada, mas os jogadores não validaram nesta build.");
         players.Sort((left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name));
+        var profile = FmProfileMemory.Calibrate(game.Reader, indexed, cancellationToken);
+        var loans = FmLoanIndex.Find(game.Reader, plugin, cancellationToken);
         var roster = new FmEditorRoster(version.FileVersion ?? "", players.Count, players, squads.Clubs);
         var clubOfTeam = new Dictionary<ulong, uint>(squads.ByAddress.Count);
         foreach (var (address, membership) in squads.ByAddress)
             clubOfTeam[address] = membership.ClubUid;
-        return new RosterCache(game.Pid, table, people.Start, roster, byUid, squads.ByTeam, squads.SeniorByClub, squads.Labels, clubOfTeam);
+        return new RosterCache(game.Pid, table, people.Start, roster, byUid, squads.ByTeam, squads.SeniorByClub, squads.Labels, clubOfTeam, profile, loans);
     }
 
     static (ulong Table, EditorPeople People) ReadPeople(ProcessReader reader, ModuleInfo plugin, string sha256, CancellationToken cancellationToken)
@@ -192,7 +223,9 @@ public sealed class FmLiveEditor : IFmLiveEditor
     static void Apply(ProcessReader reader, uint uid, ulong person, FmPlayerWrite write, RosterCache cache)
     {
         var current = ReadSheet(reader, uid, person, cache);
-        if (write.TeamUid is uint teamUid and > 0 && teamUid != current.TeamUid)
+        if (FmLoanLayout.IsLoan(write.Deal) || write.LoanEnd is not null || write.LoanWeeklyWage is not null || write.LoanPlayingTime is not null)
+            WriteLoan(reader, person, write, cache);
+        else if (write.TeamUid is uint teamUid and > 0 && teamUid != current.TeamUid)
             WriteTeam(reader, person, teamUid, cache);
         else if (write.ClubUid is uint clubUid && clubUid != current.ClubUid)
             WriteTeam(reader, person, SeniorTeam(cache, clubUid), cache);
@@ -232,6 +265,7 @@ public sealed class FmLiveEditor : IFmLiveEditor
 
         if (write.WeeklyWage is uint || write.ContractEnd is DateOnly)
             WriteContract(reader, person, current, write);
+        FmProfileMemory.Apply(reader, person, dynamic, cache.Profile, write);
     }
 
     static void WriteField(ProcessReader reader, ulong person, int dynamic, FmPlayerLayout.Field field, int value)
@@ -325,6 +359,9 @@ public sealed class FmLiveEditor : IFmLiveEditor
 
         var club = ReadCurrentClub(reader, person, cache);
         cache.Labels.TryGetValue(club.TeamUid, out string? squadLabel);
+        var profile = FmProfileMemory.Read(reader, person, dynamic, cache.Profile);
+        var parent = ReadParentClub(reader, person, cache);
+        var loan = ReadLoan(reader, person, cache);
         return new FmPlayerSheet(
             uid,
             ReadPersonName(reader, person),
@@ -339,7 +376,28 @@ public sealed class FmLiveEditor : IFmLiveEditor
             club.Name,
             club.Team != 0,
             club.TeamUid == 0 ? null : club.TeamUid,
-            squadLabel ?? "");
+            squadLabel ?? "",
+            profile.PreferredFoot,
+            profile.PreferredFeet,
+            profile.PlayingTime,
+            profile.PlayingTimes,
+            profile.SquadNumber,
+            profile.CanEditSquadNumber,
+            profile.ContractType,
+            profile.ContractTypes,
+            profile.Traits,
+            profile.TraitCatalog,
+            profile.CanAddTraits,
+            profile.Injuries,
+            profile.CanClearInjuries,
+            parent.Name,
+            parent.TeamUid == 0 ? null : parent.TeamUid,
+            loan is not null,
+            loan?.ClubName ?? "",
+            loan?.TeamUid,
+            loan?.End,
+            loan?.Wage,
+            loan?.PlayingTime);
     }
 
     static int Show(FmPlayerLayout.Field field, int raw) => field.Kind == FmPlayerLayout.ValueKind.Scaled
@@ -485,6 +543,8 @@ public sealed class FmLiveEditor : IFmLiveEditor
         if (targetClub is null || (reader.ReadU32(targetClub.Value + 0x0C) ?? 0) != target.ClubUid)
             throw new InvalidOperationException("O time desse clube não validou. Leia o elenco de novo.");
 
+        ulong parentTeam = ContractTeam(reader, person);
+        uint parentClub = parentTeam >= 0x10000 && cache.ClubOfTeam.TryGetValue(parentTeam, out uint owned) ? owned : 0;
         ulong? registration = reader.ReadU64(FmPlayerLayout.At(person, FmPlayerLayout.Registration));
         int replaced = 0;
         foreach (var slot in FmPlayerLayout.TeamSlots)
@@ -498,7 +558,9 @@ public sealed class FmLiveEditor : IFmLiveEditor
             bool sameClub = current.Uid != 0
                 && cache.ClubOfTeam.TryGetValue(pointer, out uint pointerClub)
                 && pointerClub == current.Uid;
-            if (pointer != current.Team && !sameClub)
+            bool parentSlot = FmLoanLayout.RetargetOnTransfer(pointer, 0, parentTeam)
+                || (parentClub != 0 && cache.ClubOfTeam.TryGetValue(pointer, out uint ownedClub) && ownedClub == parentClub);
+            if (pointer != current.Team && !sameClub && !parentSlot)
                 continue;
             reader.Write(address, BitConverter.GetBytes(target.Address));
             replaced++;
@@ -509,6 +571,98 @@ public sealed class FmLiveEditor : IFmLiveEditor
         var after = ReadCurrentClub(reader, person, cache);
         if (after.Team != target.Address)
             throw new InvalidOperationException("O time não permaneceu gravado.");
+        if (parentTeam >= 0x10000 && ContractTeam(reader, person) != target.Address && parentTeam != target.Address)
+            throw new InvalidOperationException("O contrato não permaneceu no clube novo.");
+    }
+
+    static void WriteLoan(ProcessReader reader, ulong person, FmPlayerWrite write, RosterCache cache)
+    {
+        if (!cache.Loans.TryGetValue(person, out ulong loan) || (reader.ReadU64(loan + FmLoanLayout.Person) ?? 0) != person)
+            throw new InvalidOperationException("Este jogador não tem um contrato de empréstimo na memória. A duração só pode ser gravada num empréstimo que o jogo já criou.");
+
+        ulong playing = reader.ReadU64(FmPlayerLayout.At(person, -0x158)) ?? 0;
+        if (write.TeamUid is uint teamUid and > 0)
+        {
+            if (!cache.ByTeam.TryGetValue(teamUid, out var target))
+                throw new ArgumentException("Esse time não está na lista lida. Leia o elenco de novo.");
+            if ((reader.ReadU32(target.Address + 0x0C) ?? 0) != teamUid)
+                throw new InvalidOperationException("O time não validou. Leia o elenco de novo.");
+            ulong loanTeam = reader.ReadU64(loan + FmLoanLayout.Team) ?? 0;
+            if (target.Address != loanTeam || target.Address != playing)
+            {
+                if (write.LoanEnd is null)
+                    throw new ArgumentException("Informe até quando o empréstimo dura.");
+                reader.Write(FmPlayerLayout.At(person, -0x158), BitConverter.GetBytes(target.Address));
+                ulong other = FmPlayerLayout.At(person, -0x150);
+                if ((reader.ReadU64(other) ?? 0) == playing && playing >= 0x10000)
+                    reader.Write(other, BitConverter.GetBytes(target.Address));
+                reader.Write(loan + FmLoanLayout.Team, BitConverter.GetBytes(target.Address));
+                reader.Write(loan + FmLoanLayout.TeamCopy, BitConverter.GetBytes(target.Address));
+                if ((reader.ReadU64(FmPlayerLayout.At(person, -0x158)) ?? 0) != target.Address)
+                    throw new InvalidOperationException("O time do empréstimo não permaneceu gravado.");
+            }
+        }
+
+        if (write.LoanWeeklyWage is uint wage)
+        {
+            if (wage > FmPlayerLayout.MaxWeeklyWage)
+                throw new ArgumentOutOfRangeException(nameof(write), "O salário do empréstimo passa do limite de segurança.");
+            reader.Write(loan + FmLoanLayout.WeeklyWage, BitConverter.GetBytes(wage));
+        }
+
+        if (write.LoanEnd is DateOnly end)
+        {
+            ulong dayAddress = loan + FmLoanLayout.EndDay;
+            ushort existing = reader.ReadU16(dayAddress) ?? 0;
+            var bytes = new byte[4];
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes, FmPlayerLayout.EncodeDay(existing, end));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), (ushort)end.Year);
+            reader.Write(dayAddress, bytes);
+        }
+
+        if (write.LoanPlayingTime is int playingTime)
+        {
+            if (!FmProfileLayout.PlayingTimeLabels.ContainsKey(playingTime))
+                throw new ArgumentException("Escolha o tempo de jogo do empréstimo.");
+            ulong address = loan + FmLoanLayout.PlayingTime;
+            byte previous = reader.ReadU8(address) ?? 0;
+            reader.Write(address, [(byte)playingTime]);
+            ulong mirror = loan + FmLoanLayout.PlayingTime + 2;
+            if ((reader.ReadU8(mirror) ?? 0) == previous)
+                reader.Write(mirror, [(byte)playingTime]);
+        }
+    }
+
+    static ClubView ReadParentClub(ProcessReader reader, ulong person, RosterCache cache)
+    {
+        ulong team = ContractTeam(reader, person);
+        if (team < 0x10000 || !cache.ClubOfTeam.ContainsKey(team))
+            return new ClubView(0, 0, 0, "");
+        uint teamUid = reader.ReadU32(team + 0x0C) ?? 0;
+        ulong club = reader.ReadU64(FmPlayerLayout.At(team, FmPlayerLayout.TeamClub)) ?? 0;
+        if (club < 0x10000)
+            return new ClubView(team, teamUid, 0, "");
+        return new ClubView(team, teamUid, reader.ReadU32(club + 0x0C) ?? 0, ReadClubName(reader, club));
+    }
+
+    static LoanView? ReadLoan(ProcessReader reader, ulong person, RosterCache cache)
+    {
+        if (!cache.Loans.TryGetValue(person, out ulong loan) || (reader.ReadU64(loan + FmLoanLayout.Person) ?? 0) != person)
+            return null;
+        ulong team = reader.ReadU64(loan + FmLoanLayout.Team) ?? 0;
+        if (team < 0x10000 || !cache.ClubOfTeam.ContainsKey(team))
+            return null;
+        ulong club = reader.ReadU64(FmPlayerLayout.At(team, FmPlayerLayout.TeamClub)) ?? 0;
+        string name = club >= 0x10000 ? ReadClubName(reader, club) : "";
+        ushort day = reader.ReadU16(loan + FmLoanLayout.EndDay) ?? 0;
+        ushort year = reader.ReadU16(loan + FmLoanLayout.EndDay + 2) ?? 0;
+        int playing = reader.ReadU8(loan + FmLoanLayout.PlayingTime) ?? 0;
+        return new LoanView(
+            reader.ReadU32(team + 0x0C) ?? 0,
+            name,
+            FmPlayerLayout.DecodeContract(day, year),
+            reader.ReadU32(loan + FmLoanLayout.WeeklyWage),
+            playing);
     }
 
     static ulong ContractTeam(ProcessReader reader, ulong person)
@@ -619,6 +773,7 @@ public sealed class FmLiveEditor : IFmLiveEditor
     readonly record struct Membership(uint ClubUid, uint TeamUid);
     readonly record struct TeamTarget(ulong Address, uint ClubUid);
     readonly record struct ClubView(ulong Team, uint TeamUid, uint Uid, string Name);
+    readonly record struct LoanView(uint TeamUid, string ClubName, DateOnly? End, uint? Wage, int PlayingTime);
 
     sealed class SquadIndex(
         List<FmEditorClub> clubs,
@@ -694,7 +849,9 @@ public sealed class FmLiveEditor : IFmLiveEditor
         Dictionary<uint, TeamTarget> byTeam,
         Dictionary<uint, uint> seniorByClub,
         Dictionary<uint, string> labels,
-        Dictionary<ulong, uint> clubOfTeam)
+        Dictionary<ulong, uint> clubOfTeam,
+        FmProfileMemory.Locks profile,
+        Dictionary<ulong, ulong> loans)
     {
         public int Pid { get; } = pid;
         public ulong Table { get; } = table;
@@ -705,6 +862,8 @@ public sealed class FmLiveEditor : IFmLiveEditor
         public Dictionary<uint, uint> SeniorByClub { get; } = seniorByClub;
         public Dictionary<uint, string> Labels { get; } = labels;
         public Dictionary<ulong, uint> ClubOfTeam { get; } = clubOfTeam;
+        public FmProfileMemory.Locks Profile { get; } = profile;
+        public Dictionary<ulong, ulong> Loans { get; } = loans;
     }
 
     sealed class GameSession : IDisposable

@@ -216,7 +216,13 @@ public interface ITransferSearchService
     Task<TransferSearchPage> ListAllAsync(TransferSearchQuery query, CancellationToken cancellationToken);
 }
 
-public sealed record FmMappedPlayer(long Uid, string FirstName, string LastName, string Type);
+public sealed record FmMappedPlayer(
+    long Uid,
+    string FirstName,
+    string LastName,
+    string Type,
+    string CommonName = "",
+    long ClubUid = 0);
 
 public sealed record FmMappedClub(long Uid, string FullName, string ShortName, int Reputation = 0, bool Women = false);
 
@@ -257,11 +263,14 @@ public sealed record DatabaseMapResult(
     int ClubsUnresolved,
     string? TransferError,
     string? Xml,
-    IReadOnlyList<DatabaseMapRow> Rows);
+    IReadOnlyList<DatabaseMapRow> Rows,
+    long SavedDatabaseId = 0,
+    string? SavedDatabaseLabel = null);
 
 public interface IDatabaseMapService
 {
-    Task<DatabaseMapResult> MapAsync(string? source, CancellationToken cancellationToken);
+    Task<DatabaseMapResult> MapAsync(string? source, long? databaseId, CancellationToken cancellationToken);
+    Task<DatabaseMapResult> MapReviewAsync(long reviewId, long? databaseId, CancellationToken cancellationToken);
 }
 
 public sealed record FmEditorPlayer(
@@ -290,6 +299,12 @@ public sealed record FmEditorRoster(
 
 public sealed record FmEditorField(string Id, string Label, string Group, int Value, int Min, int Max);
 
+public sealed record FmEditorOption(int Value, string Label);
+
+public sealed record FmEditorTrait(string Id, string Label);
+
+public sealed record FmEditorInjury(string Label, string Started);
+
 public sealed record FmPlayerSheet(
     uint Uid,
     string Name,
@@ -304,7 +319,28 @@ public sealed record FmPlayerSheet(
     string ClubName,
     bool CanEditClub,
     uint? TeamUid = null,
-    string SquadLabel = "");
+    string SquadLabel = "",
+    int? PreferredFoot = null,
+    IReadOnlyList<FmEditorOption>? PreferredFeet = null,
+    int? PlayingTime = null,
+    IReadOnlyList<FmEditorOption>? PlayingTimes = null,
+    int? SquadNumber = null,
+    bool CanEditSquadNumber = false,
+    int? ContractType = null,
+    IReadOnlyList<FmEditorOption>? ContractTypes = null,
+    IReadOnlyList<FmEditorTrait>? Traits = null,
+    IReadOnlyList<FmEditorTrait>? TraitCatalog = null,
+    bool CanAddTraits = false,
+    IReadOnlyList<FmEditorInjury>? Injuries = null,
+    bool CanClearInjuries = false,
+    string ContractClubName = "",
+    uint? ContractTeamUid = null,
+    bool HasLoanContract = false,
+    string LoanClubName = "",
+    uint? LoanTeamUid = null,
+    DateOnly? LoanEnd = null,
+    uint? LoanWeeklyWage = null,
+    int? LoanPlayingTime = null);
 
 public sealed record FmPlayerWrite(
     int? CurrentAbility,
@@ -313,11 +349,34 @@ public sealed record FmPlayerWrite(
     DateOnly? ContractEnd,
     IReadOnlyDictionary<string, int>? Fields,
     uint? ClubUid = null,
-    uint? TeamUid = null);
+    uint? TeamUid = null,
+    int? PreferredFoot = null,
+    int? PlayingTime = null,
+    int? SquadNumber = null,
+    int? ContractType = null,
+    bool ClearInjuries = false,
+    IReadOnlyList<string>? TraitIds = null,
+    string? Deal = null,
+    DateOnly? LoanEnd = null,
+    uint? LoanWeeklyWage = null,
+    int? LoanPlayingTime = null);
+
+public sealed record FmClubSheet(
+    uint Uid,
+    string Name,
+    string Abbreviation,
+    int Reputation,
+    IReadOnlyList<FmEditorField> Fields);
+
+public sealed record FmClubWrite(
+    int? Reputation,
+    IReadOnlyDictionary<string, int>? Fields);
 
 public interface IFmLiveEditor
 {
     Task<FmEditorRoster> LoadRosterAsync(bool refresh, CancellationToken cancellationToken);
     Task<FmPlayerSheet> ReadAsync(uint uid, CancellationToken cancellationToken);
     Task<FmPlayerSheet> WriteAsync(uint uid, FmPlayerWrite write, CancellationToken cancellationToken);
+    Task<FmClubSheet> ReadClubAsync(uint uid, CancellationToken cancellationToken);
+    Task<FmClubSheet> WriteClubAsync(uint uid, FmClubWrite write, CancellationToken cancellationToken);
 }

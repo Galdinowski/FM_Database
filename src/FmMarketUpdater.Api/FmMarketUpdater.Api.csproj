@@ -16,6 +16,11 @@
     <ProjectReference Include="..\FmMarketUpdater.Core\FmMarketUpdater.Core.csproj" />
   </ItemGroup>
 
+  <!-- The running apphost locks Core.dll in this project's output and fails the copy. -->
+  <Target Name="StopRunningApi" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="taskkill /F /IM FmMarketUpdater.Api.exe /T &gt;nul 2&gt;&amp;1" IgnoreExitCode="true" />
+  </Target>
+
   <ItemGroup>
     <Content Include="..\FmMarketUpdater.Core\Data\mapping\*.json" Link="Data\mapping\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

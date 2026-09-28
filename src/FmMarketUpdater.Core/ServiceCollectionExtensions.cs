@@ -67,6 +67,13 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IHttpResponseCache, SqliteHttpCache>();
         services.AddScoped<ISyncCursorStore, SqliteSyncCursorStore>();
         services.AddScoped<ITransferSnapshotStore, SqliteTransferSnapshotStore>();
+        services.AddScoped<IPublishedWindowStore, SqlitePublishedWindowStore>();
+        services.AddScoped<IPublishedWindowService, PublishedWindowService>();
+        services.AddScoped<IReviewStore, SqliteReviewStore>();
+        services.AddScoped<IReviewArchive, ReviewArchive>();
+        services.AddScoped<ISavedDatabaseStore, SqliteSavedDatabaseStore>();
+        services.AddScoped<ISavedDatabaseArchive, SavedDatabaseArchive>();
+        services.AddSingleton<IWindowClock, SystemWindowClock>();
         services.AddScoped<IHttpCacheContext, HttpCacheContext>();
         services.AddScoped<IPlayerMatchService, PlayerMatchService>();
         services.AddScoped<ITransferFetchNotice, TransferFetchNotice>();
@@ -92,6 +99,7 @@ public static class ServiceCollectionExtensions
             if (!string.IsNullOrWhiteSpace(options.ApiToken))
                 client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Token {options.ApiToken}");
         });
+        services.AddScoped<IBzzoiroWindowFeed>(sp => sp.GetRequiredService<BzzoiroProvider>());
         services.AddHttpClient<TransfermarktProvider>((provider, client) =>
         {
             var options = provider.GetRequiredService<IOptions<TransfermarktOptions>>().Value;

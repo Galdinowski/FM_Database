@@ -19,15 +19,37 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 
 ---
 
+## PublishedWindowService + ReviewArchive + DatabaseMapJoiner
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Publicar a janela Bzzoiro, separar a faixa do XML e cruzar o nome com a cópia do jogo |
+| Chamado por | `/window/*`, `/reviews/*`, `/database/map` |
+| Acoplamento | **ALTO** |
+| Risco | É o fluxo da SPA. A faixa `xml` e a revisão inteira não são a mesma lista |
+
+---
+
+## FmLiveEditor
+
+| Campo | Valor |
+|---|---|
+| Responsabilidade | Ler e gravar a ficha na memória do `fm.exe` |
+| Chamado por | `GET/PUT /editor/players/{uid}` |
+| Acoplamento | **ALTO** |
+| Risco | Único `WriteProcessMemory` do produto. Offset errado corrompe o save em memória |
+
+---
+
 ## TransferExportService
 
 | Campo | Valor |
 |---|---|
 | Responsabilidade | Exporta matches **Confirmed** para XML |
-| Chamado por | `POST /export/confirmed`, `/export/from-transfers` |
+| Chamado por | `POST /export/confirmed`, `/export/from-transfers` — a SPA não chama |
 | Depende de | `IPlayerMatchService`, `IPlayerMatchStore`, `IChangeSetValidator`, `IEditorXmlExporter` |
 | Acoplamento | **ALTO** |
-| Risco | Qualquer mudança de contrato quebra o único fluxo de produto |
+| Risco | Continua na API ao lado do fluxo novo. Não é o XML da aba Gerar XML |
 
 ---
 
@@ -143,8 +165,8 @@ Escala: BAIXO | MÉDIO | ALTO | CRÍTICO.
 | Campo | Valor |
 |---|---|
 | Acoplamento | **BAIXO** |
-| Motivo | Carregado (~1825 entradas) e nunca lido |
-| Risco | Custo de startup sem benefício |
+| Motivo | Carregado (~1825 nomes e ids) e nunca lido. Sem país, tipo ou gênero |
+| Risco | Custo de startup sem benefício. O nome `Premier League` desse JSON é a liga de Gana nesta database |
 
 ---
 

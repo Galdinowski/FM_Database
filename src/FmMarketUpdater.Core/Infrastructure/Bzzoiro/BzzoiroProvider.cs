@@ -15,6 +15,7 @@ public sealed class BzzoiroOptions
     public int TransferLookbackDays { get; set; } = 30;
     public int MaxTransferPages { get; set; } = 600;
     public int TransferPageSize { get; set; } = 200;
+    public int TransferFetchConcurrency { get; set; } = 8;
 }
 
 public static class BzzoiroQuota
@@ -52,7 +53,7 @@ public static class BzzoiroQuota
     }
 }
 
-public sealed class BzzoiroProvider : IFootballDataProvider, IPlayerProfileSource
+public sealed class BzzoiroProvider : IFootballDataProvider, IPlayerProfileSource, IBzzoiroWindowFeed
 {
     private readonly IOptions<BzzoiroOptions> _options;
     private readonly ResilientHttp _http;
@@ -70,7 +71,8 @@ public sealed class BzzoiroProvider : IFootballDataProvider, IPlayerProfileSourc
     {
         _options = options;
         _notice = notice;
-        _http = new ResilientHttp(http, logger, DisplayName, 2, cache, cacheContext, policy, metrics);
+        var concurrency = Math.Clamp(options.Value.TransferFetchConcurrency, 1, 16);
+        _http = new ResilientHttp(http, logger, DisplayName, concurrency, cache, cacheContext, policy, metrics);
     }
 
     public string Source => FootballSources.Bzzoiro;
@@ -168,6 +170,41 @@ public sealed class BzzoiroProvider : IFootballDataProvider, IPlayerProfileSourc
         return GetTransferPagesAsync(parts.Count == 0 ? null : string.Join('&', parts), cancellationToken);
     }
 
+    public async Task<BzzoiroWindowPage> ReadPageAsync(DateOnly from, DateOnly to, int offset, CancellationToken cancellationToken)
+    {
+        EnsureConfigured();
+        var pageSize = Math.Clamp(_options.Value.TransferPageSize, 1, 200);
+        var path =
+            $"transfers/?date_from={from:yyyy-MM-dd}&date_to={to:yyyy-MM-dd}&ordering=-date&limit={pageSize}&offset={offset}";
+        try
+        {
+            var (document, remaining) = await _http.GetLiveJsonAsync(path, cancellationToken);
+            using (document)
+            {
+                var total = FootballJson.GetInt(document.RootElement, "count");
+                var listed = CountListed(document.RootElement);
+                var items = new List<ExternalTransfer>();
+                foreach (var transfer in ParseTransfers(document.RootElement))
+                {
+                    if (transfer.Date is { } date && (date < from || date > to))
+                        continue;
+                    items.Add(transfer);
+                }
+
+                var consumed = offset + listed;
+                var next = FootballJson.GetString(document.RootElement, "next");
+                var complete = listed == 0
+                    || (total is int done && consumed >= done)
+                    || string.IsNullOrWhiteSpace(next);
+                return new BzzoiroWindowPage(items, consumed, complete, null, total, remaining);
+            }
+        }
+        catch (DailyQuotaException ex)
+        {
+            return new BzzoiroWindowPage([], offset, false, ex.Message);
+        }
+    }
+
     private async Task<IReadOnlyList<T>> GetListAsync<T>(
         string relative,
         Func<JsonElement, IReadOnlyList<T>> parse,
@@ -193,64 +230,167 @@ public sealed class BzzoiroProvider : IFootballDataProvider, IPlayerProfileSourc
         if (!string.IsNullOrWhiteSpace(extraQuery))
             relative += $"&{extraQuery}";
 
-        var all = new List<ExternalTransfer>();
-        var offset = 0;
         var pageBudget = Math.Clamp(_options.Value.MaxTransferPages, 1, 600);
-        int? total = null;
-        var stoppedEarly = false;
-        for (var page = 0; page < pageBudget; page++)
+        TransferSlice first;
+        try
         {
-            var separator = relative.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-            var path = $"{relative}{separator}limit={pageSize}&offset={offset}";
-            JsonDocument document;
-            int? remaining;
-            try
+            first = await ReadTransferSliceAsync(relative, pageSize, 0, from, to, cancellationToken);
+        }
+        catch (DailyQuotaException ex)
+        {
+            Note(ex.Message);
+            return [];
+        }
+
+        var all = new List<ExternalTransfer>(first.Items);
+        var total = first.Total;
+        var stoppedEarly = false;
+        if (SliceEnds(first, total))
+            return await FinishTransfersAsync(all, total, stoppedEarly, cancellationToken);
+
+        if (total is int expected && first.Remaining is int left && first.Listed > 0)
+        {
+            var pagesNeeded = BzzoiroQuota.PagesFor(expected, first.Listed);
+            if (BzzoiroQuota.WouldExceed(pagesNeeded, left))
             {
-                (document, remaining) = await _http.GetLiveJsonAsync(path, cancellationToken);
-            }
-            catch (DailyQuotaException ex)
-            {
+                pageBudget = Math.Min(pageBudget, 1 + Math.Max(0, left));
                 stoppedEarly = true;
-                Note(ex.Message);
-                break;
-            }
-
-            using (document)
-            {
-                total ??= FootballJson.GetInt(document.RootElement, "count");
-                var listed = CountListed(document.RootElement);
-                if (page == 0 && total is int expected && remaining is int left)
-                {
-                    var pagesNeeded = BzzoiroQuota.PagesFor(expected, listed);
-                    if (BzzoiroQuota.WouldExceed(pagesNeeded, left))
-                    {
-                        pageBudget = Math.Min(pageBudget, 1 + Math.Max(0, left));
-                        stoppedEarly = true;
-                        Note($"A cota gratuita da Bzzoiro só chega para {pageBudget} de {pagesNeeded} páginas. A atualização parou na última página que deu certo.");
-                    }
-                }
-
-                foreach (var transfer in ParseTransfers(document.RootElement))
-                {
-                    if (transfer.Date is { } date && (date < from || date > to))
-                        continue;
-                    all.Add(transfer);
-                }
-
-                offset += listed;
-                if (listed == 0)
-                    break;
-                if (total is int done && offset >= done)
-                    break;
-                if (string.IsNullOrWhiteSpace(FootballJson.GetString(document.RootElement, "next")))
-                    break;
+                Note($"A cota gratuita da Bzzoiro só chega para {pageBudget} de {pagesNeeded} páginas. A atualização parou na última página que deu certo.");
             }
         }
 
-        if (stoppedEarly || total is > 200)
-            return all;
-        return await StampLeaguesAsync(all, cancellationToken);
+        if (total is int known && first.Listed > 0)
+        {
+            var offsets = new List<int>();
+            var cursor = first.Listed;
+            for (var page = 1; page < pageBudget && cursor < known; page++)
+            {
+                offsets.Add(cursor);
+                cursor += first.Listed;
+            }
+
+            if (offsets.Count > 0)
+            {
+                var loaded = await Task.WhenAll(offsets.Select(pageOffset =>
+                    ReadSliceOrQuotaAsync(relative, pageSize, pageOffset, from, to, cancellationToken)));
+                foreach (var load in loaded)
+                {
+                    if (load.Error is DailyQuotaException quota)
+                    {
+                        stoppedEarly = true;
+                        Note(quota.Message);
+                        break;
+                    }
+
+                    if (load.Error is not null)
+                        throw load.Error;
+
+                    all.AddRange(load.Slice.Items);
+                    if (SliceEnds(load.Slice, total))
+                        break;
+                }
+            }
+        }
+        else
+        {
+            var offset = first.Listed;
+            for (var page = 1; page < pageBudget; page++)
+            {
+                TransferSlice slice;
+                try
+                {
+                    slice = await ReadTransferSliceAsync(relative, pageSize, offset, from, to, cancellationToken);
+                }
+                catch (DailyQuotaException ex)
+                {
+                    stoppedEarly = true;
+                    Note(ex.Message);
+                    break;
+                }
+
+                all.AddRange(slice.Items);
+                if (SliceEnds(slice, slice.Total ?? total))
+                    break;
+                offset += slice.Listed;
+            }
+        }
+
+        return await FinishTransfersAsync(all, total, stoppedEarly, cancellationToken);
     }
+
+    private async Task<TransferSlice> ReadTransferSliceAsync(
+        string relative,
+        int pageSize,
+        int offset,
+        DateOnly from,
+        DateOnly to,
+        CancellationToken cancellationToken)
+    {
+        var separator = relative.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+        var path = $"{relative}{separator}limit={pageSize}&offset={offset}";
+        var (document, remaining) = await _http.GetLiveJsonAsync(path, cancellationToken);
+        using (document)
+        {
+            var count = FootballJson.GetInt(document.RootElement, "count");
+            var listed = CountListed(document.RootElement);
+            var items = new List<ExternalTransfer>();
+            foreach (var transfer in ParseTransfers(document.RootElement))
+            {
+                if (transfer.Date is { } date && (date < from || date > to))
+                    continue;
+                items.Add(transfer);
+            }
+
+            var hasNext = !string.IsNullOrWhiteSpace(FootballJson.GetString(document.RootElement, "next"));
+            return new TransferSlice(offset, items, listed, count, remaining, hasNext);
+        }
+    }
+
+    private async Task<(TransferSlice Slice, Exception? Error)> ReadSliceOrQuotaAsync(
+        string relative,
+        int pageSize,
+        int offset,
+        DateOnly from,
+        DateOnly to,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await ReadTransferSliceAsync(relative, pageSize, offset, from, to, cancellationToken), null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (new TransferSlice(offset, [], 0, null, null, false), ex);
+        }
+    }
+
+    private static bool SliceEnds(TransferSlice slice, int? total)
+    {
+        if (slice.Listed == 0)
+            return true;
+        if (total is int done && slice.Offset + slice.Listed >= done)
+            return true;
+        return !slice.HasNext;
+    }
+
+    private Task<IReadOnlyList<ExternalTransfer>> FinishTransfersAsync(
+        List<ExternalTransfer> all,
+        int? total,
+        bool stoppedEarly,
+        CancellationToken cancellationToken)
+    {
+        if (stoppedEarly || total is > 200)
+            return Task.FromResult<IReadOnlyList<ExternalTransfer>>(all);
+        return StampLeaguesAsync(all, cancellationToken);
+    }
+
+    private readonly record struct TransferSlice(
+        int Offset,
+        IReadOnlyList<ExternalTransfer> Items,
+        int Listed,
+        int? Total,
+        int? Remaining,
+        bool HasNext);
 
     private void Note(string warning)
     {

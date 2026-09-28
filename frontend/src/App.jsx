@@ -1,10 +1,13 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect, useSyncExternalStore } from "react";
 import { BusyLabel, Skeleton } from "./components/Loading.jsx";
 import OfflinePanel from "./components/OfflinePanel.jsx";
 import { useBackend } from "./hooks/useBackend.js";
 import { useHashRoute } from "./hooks/useHashRoute.js";
 import { useHealth } from "./hooks/useHealth.js";
 import { useRequests } from "./hooks/useRequests.js";
+import { getRole, subscribeRole } from "./lib/role.js";
+import { getSession, signOut, subscribeSession } from "./lib/session.js";
+import LoginPage from "./pages/LoginPage.jsx";
 
 const PAGES = [
   {
@@ -12,7 +15,7 @@ const PAGES = [
     label: "Mercado",
     group: "flow",
     hue: 178,
-    lede: "Três janelas de 2026: Europa (Big 5 + Portugal), mundo árabe (Arábia Saudita, Catar, EAU) e América do Sul (AFA + CBF). Clique numa janela para buscar esse intervalo na Bzzoiro. Time, liga e jogador filtram o que já está salvo.",
+    lede: "Transferências do período. O admin pesquisa na API e publica; o usuário consulta o que foi publicado. A revisão parte dessa lista.",
     load: () => import("./pages/MarketPage.jsx")
   },
   {
@@ -20,7 +23,7 @@ const PAGES = [
     label: "Revisão",
     group: "flow",
     hue: 68,
-    lede: "Sincroniza o mercado atual, um clube ou um jogador e pontua os candidatos do FM. Filtre os incompletos e, se um time não foi encontrado, escreva o nome dele como está na database. Nada entra no XML sem ser confirmado.",
+    lede: "Filtre o resultado gravado no mercado, confira quem vai para o XML e por que o resto ficou de fora, e salve a lista. Cabem 5 revisões. Admin e usuário usam as mesmas.",
     load: () => import("./pages/ReviewPage.jsx")
   },
   {
@@ -28,7 +31,7 @@ const PAGES = [
     label: "Gerar XML",
     group: "flow",
     hue: 300,
-    lede: "Só movimentos confirmados entram no changeset. Importe o XML no Pre-Game Editor, salve o FMF e comece um save novo.",
+    lede: "Escolha a revisão e a origem dos UIDs: o jogo aberto ou uma database já salva. Sem cópia salva, o jogo precisa estar aberto.",
     load: () => import("./pages/XmlPage.jsx")
   },
   {
@@ -36,15 +39,24 @@ const PAGES = [
     label: "Mapear database",
     group: "tools",
     hue: 238,
-    lede: "Com o Football Manager aberto e a database carregada, esta tela lê os jogadores na memória do fm.exe, busca as transferências recentes da fonte e gera o XML do Pre-Game Editor.",
+    lede: "A primeira leitura com o jogo aberto grava jogadores, clubes e UIDs. Depois o mapeamento usa a cópia, com o jogo fechado.",
     load: () => import("./pages/DatabasePage.jsx")
+  },
+  {
+    id: "browse",
+    label: "Ver database",
+    group: "tools",
+    hue: 200,
+    lede: "Consulta uma database salva: jogadores e times, com o UID curto e o UID longo do editor. O jogo pode ficar fechado.",
+    load: () => import("./pages/BrowsePage.jsx")
   },
   {
     id: "editor",
     label: "Editor ao vivo",
     group: "tools",
     hue: 24,
-    lede: "Com um save aberto, pesquisa um clube e abre o plantel — principal, feminino, base ou time C — para editar o jogador direto na memória do fm.exe. Depois é só salvar o jogo.",
+    wide: true,
+    lede: "Com um save aberto, pesquisa um clube e abre o plantel — principal, feminino, base ou time C. A ficha do clube grava saldo, orçamentos e instalações; a do jogador grava a pessoa. Depois é só salvar o jogo.",
     load: () => import("./pages/EditorPage.jsx")
   },
   {
@@ -63,14 +75,27 @@ const FLOW = PAGES.filter((page) => page.group === "flow");
 const TOOLS = PAGES.filter((page) => page.group === "tools");
 
 export default function App() {
+  const session = useSyncExternalStore(subscribeSession, getSession);
+  return session ? <Shell session={session} /> : <LoginPage />;
+}
+
+function Shell({ session }) {
+  const role = useSyncExternalStore(subscribeRole, getRole);
   const route = useHashRoute(PAGE_IDS, "market");
+  const blocked = role === "user" && route === "integrations";
+  const shown = blocked ? "market" : route;
+  const tools = role === "admin" ? TOOLS : TOOLS.filter((item) => item.id !== "integrations");
+
+  useEffect(() => {
+    if (blocked) window.location.hash = "market";
+  }, [blocked]);
   const backend = useBackend();
   const offline = backend.status === "offline";
   const health = useHealth(`${route}:${backend.status}`);
   const requests = useRequests();
   const current = offline ? undefined : requests.at(-1);
-  const page = PAGES.find((p) => p.id === route);
-  const View = VIEWS[route];
+  const page = PAGES.find((p) => p.id === shown);
+  const View = VIEWS[shown];
   const step = FLOW.indexOf(page) + 1;
   const badges = { review: health?.matchesReview, xml: health?.matchesConfirmed };
 
@@ -83,10 +108,17 @@ export default function App() {
           <p className="brand-name">FM26 <span>Market Updater</span></p>
         </div>
         <nav className="nav" aria-label="Seções">
-          <NavGroup title="Fluxo" pages={FLOW} route={route} badges={badges} rail />
-          <NavGroup title="Ferramentas" pages={TOOLS} route={route} badges={badges} />
+          <NavGroup title="Fluxo" pages={FLOW} route={shown} badges={badges} rail />
+          <NavGroup title="Ferramentas" pages={tools} route={shown} badges={badges} />
         </nav>
         <div className="sidebar-foot">
+          <div className="session">
+            <p>
+              <span className="session-name">{session.name}</span>
+              <span className="session-role">{role === "admin" ? "Admin" : "Usuário"}</span>
+            </p>
+            <button type="button" className="btn btn-ghost session-out" onClick={signOut}>Sair</button>
+          </div>
           <p className={`connection connection-${backend.status}`}>
             <span className="connection-dot" aria-hidden="true" />
             {offline ? "API fora do ar" : backend.status === "online" ? "API conectada" : "Conectando à API…"}
@@ -101,7 +133,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className={page.wide ? "main is-wide" : "main"}>
         <header className="page-head">
           <div className="page-head-top">
             <p className="eyebrow">{step ? `Passo ${step} de ${FLOW.length}` : "Ferramenta"}</p>

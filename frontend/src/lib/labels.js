@@ -22,9 +22,13 @@ export function clubName(value) {
   return name || "—";
 }
 
-export function feeLabel(movement) {
+export function knownFee(movement) {
   if (movement.fee && movement.fee !== "-" && movement.fee !== "Unknown") return movement.fee;
   if (movement.feeEur === 0) return "Sem custo";
   if (movement.feeEur > 0) return `${movement.feeEur} EUR`;
-  return "Não divulgado";
+  return null;
+}
+
+export function feeLabel(movement) {
+  return knownFee(movement) ?? "Não divulgado";
 }

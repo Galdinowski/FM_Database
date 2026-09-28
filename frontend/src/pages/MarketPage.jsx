@@ -1,324 +1,404 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import FilterBar, { EMPTY_FILTER, FILTER_FIELDS, sameFilter, trimmed } from "../components/FilterBar.jsx";
 import { BusyRegion, Skeleton } from "../components/Loading.jsx";
 import MovementDialog from "../components/MovementDialog.jsx";
 import Notice from "../components/Notice.jsx";
-import SourcePicker from "../components/SourcePicker.jsx";
-import { useProviders } from "../hooks/useProviders.js";
 import { api } from "../lib/api.js";
-import { clipIso, formatBrDate, isoDaysAgo, isoToday } from "../lib/dates.js";
-import { clubName } from "../lib/labels.js";
+import { formatBrDate, isoDaysAgo, isoToday } from "../lib/dates.js";
+import { knownFee } from "../lib/labels.js";
+import { getRole, setRole, subscribeRole } from "../lib/role.js";
 
-const NO_GLOBAL_FEED =
-  "Esta fonte não tem feed global. Escolha a Bzzoiro para o mercado ou informe teamId/playerId na Revisão.";
-const NOTHING_STORED =
-  "Nada salvo ainda. \"Atualizar da fonte\" busca a janela escolhida. Se a cota gratuita acabar, fica salvo até a última página que deu certo.";
+const COUNT = new Intl.NumberFormat("pt-BR");
+const PRESETS = [7, 30, 90, 180];
+const MAX_SPAN_DAYS = 365;
+const DAY_MS = 86_400_000;
 
 export default function MarketPage() {
-  const { providers, source, setSource, selected, error: providerError } = useProviders({ preferLatest: true });
-  const canLatest = selected?.supportsLatestTransfers;
-  const [team, setTeam] = useState("");
-  const [league, setLeague] = useState("");
-  const [player, setPlayer] = useState("");
-  const [dateFrom, setDateFrom] = useState(() => isoDaysAgo(30));
-  const [dateTo, setDateTo] = useState(() => isoToday());
-  const [windows, setWindows] = useState([]);
-  const [activeWindow, setActiveWindow] = useState("");
+  const role = useSyncExternalStore(subscribeRole, getRole);
+  const admin = role === "admin";
+  const [state, setState] = useState(null);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [view, setView] = useState("published");
+  const [filter, setFilter] = useState(EMPTY_FILTER);
+  const [applied, setApplied] = useState(EMPTY_FILTER);
   const [page, setPage] = useState(1);
-  const [feed, setFeed] = useState([]);
-  const [pageSize, setPageSize] = useState(20);
-  const [searched, setSearched] = useState(false);
-  const [appliedFilters, setAppliedFilters] = useState({
-    team: "",
-    league: "",
-    player: "",
-    dateFrom: "",
-    dateTo: "",
-    total: 0,
-    pageCount: 0
-  });
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [listError, setListError] = useState("");
+  const [action, setAction] = useState("");
   const [error, setError] = useState("");
-  const [quotaWarning, setQuotaWarning] = useState("");
-  const [fetchedAt, setFetchedAt] = useState("");
-  const [stored, setStored] = useState(false);
   const [movement, setMovement] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [busyLabel, setBusyLabel] = useState("");
+  const [reload, setReload] = useState(0);
+  const request = useRef(0);
+
+  const ready = state !== null;
+  const source = admin && view === "draft" && state?.stagingReady ? "draft" : "published";
 
   useEffect(() => {
-    api("/transfers/windows")
-      .then((data) => setWindows(data.windows ?? []))
-      .catch(() => setWindows([]));
+    refreshState()
+      .then((next) => {
+        if (next.stagingReady) setView("draft");
+      })
+      .catch((ex) => setError(ex.message));
   }, []);
 
   useEffect(() => {
-    if (searched || activeWindow) return;
-    const days = selected?.transferLookbackDays ?? 30;
-    setDateFrom(isoDaysAgo(days));
-    setDateTo(isoToday());
-  }, [selected?.source, selected?.transferLookbackDays, searched, activeWindow]);
-
-  async function loadMarket(override) {
-    if (!source) {
-      setError("Escolha uma fonte configurada.");
-      return;
-    }
-    const refresh = Boolean(override?.refresh);
-    if (refresh && !canLatest) {
-      setError(NO_GLOBAL_FEED);
-      return;
-    }
-    const from = override?.dateFrom ?? dateFrom;
-    const to = override?.dateTo ?? dateTo;
-    const nextPage = override?.page ?? 1;
-    const teamText = team.trim();
-    const leagueText = league.trim();
-    const playerText = player.trim();
-    const searchWholeSnapshot = !refresh && Boolean(teamText || leagueText || playerText);
-    if (!searchWholeSnapshot && from && to && from > to) {
-      setError("A data inicial não pode ser depois da data final.");
-      return;
-    }
-    setError("");
-    if (refresh) setQuotaWarning("");
-    setBusyLabel(
-      refresh
-        ? `Consultando ${selected?.displayName ?? "a fonte"} de ${formatBrDate(from)} a ${formatBrDate(to)}`
-        : override?.page
-        ? `Carregando a página ${nextPage}`
-        : searchWholeSnapshot
-        ? "Buscando em todos os movimentos salvos"
-        : "Filtrando os movimentos salvos"
-    );
-    setBusy(true);
-    try {
-      const params = new URLSearchParams({ source, page: String(nextPage) });
-      if (teamText) params.set("team", teamText);
-      if (leagueText) params.set("league", leagueText);
-      if (playerText) params.set("player", playerText);
-      if (!searchWholeSnapshot && from) params.set("dateFrom", from);
-      if (!searchWholeSnapshot && to) params.set("dateTo", to);
-      if (refresh) params.set("refresh", "true");
-      const data = await api(`/transfers?${params}`);
-      setFeed(data.items ?? []);
-      setPageSize(data.pageSize ?? 20);
-      setStored(Boolean(data.stored));
-      setFetchedAt(data.fetchedAt ?? "");
-      setAppliedFilters({
-        team: teamText,
-        league: leagueText,
-        player: playerText,
-        dateFrom: data.dateFrom ?? from,
-        dateTo: data.dateTo ?? to,
-        total: data.total ?? (data.items ?? []).length,
-        pageCount: data.pageCount ?? 0
-      });
-      setPage(data.page ?? nextPage);
-      setSearched(true);
-      setMovement(null);
-      setQuotaWarning(data.warning ?? "");
-    } catch (ex) {
-      if (ex.code === "quota") {
-        setQuotaWarning(ex.message);
-      } else {
-        setError(ex.message);
-        if (refresh) return;
-        setFeed([]);
-        setSearched(true);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
+    const next = trimmed(filter);
+    if (sameFilter(next, applied)) return undefined;
+    const timer = setTimeout(() => {
+      setApplied(next);
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [filter, applied]);
 
   useEffect(() => {
-    if (source !== "bzzoiro") return;
-    loadMarket();
-    // The stored snapshot is loaded once per source. Filters stay local until submit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+    if (!ready) return;
+    const id = ++request.current;
+    const query = new URLSearchParams({ page: String(page) });
+    for (const [key, value] of Object.entries(applied)) if (value) query.set(key, value);
+    setLoading(true);
+    setListError("");
+    api(`${source === "draft" ? "/window/draft" : "/window"}?${query}`)
+      .then((data) => {
+        if (id === request.current) setResult(data);
+      })
+      .catch((ex) => {
+        if (id !== request.current) return;
+        setResult(null);
+        setListError(ex.message);
+      })
+      .finally(() => {
+        if (id === request.current) setLoading(false);
+      });
+  }, [ready, source, applied, page, reload]);
 
-  function applyWindow(preset) {
-    const from = preset.dateFrom;
-    const to = clipIso(preset.dateTo);
-    setDateFrom(from);
-    setDateTo(to);
-    setActiveWindow(preset.id);
-    loadMarket({ dateFrom: from, dateTo: to, refresh: true });
+  async function refreshState() {
+    const data = await api("/window/state");
+    setState(data);
+    setDateFrom(data.periodFrom ?? data.suggestedFrom ?? isoDaysAgo(30));
+    setDateTo(data.periodTo ?? data.suggestedTo ?? isoToday());
+    return data;
   }
 
-  const hasNameFilters = Boolean(appliedFilters.team || appliedFilters.league || appliedFilters.player);
-  const typingNameFilter = Boolean(team.trim() || league.trim() || player.trim());
-  const pageCount = appliedFilters.pageCount ?? 0;
-  const safePage = pageCount === 0 ? 1 : Math.min(page, pageCount);
-  const shownTotal = appliedFilters.total ?? feed.length;
-  const minDay = isoDaysAgo(365);
-  const maxDay = isoToday();
+  function chooseRole(next) {
+    setRole(next);
+    setPage(1);
+  }
+
+  function showView(next) {
+    setView(next);
+    setPage(1);
+  }
+
+  function applyNow(next) {
+    const clean = trimmed(next);
+    setFilter(clean);
+    setApplied(clean);
+    setPage(1);
+  }
+
+  async function runAction(name, work) {
+    setError("");
+    setAction(name);
+    try {
+      await work();
+    } catch (ex) {
+      setError(ex.message);
+    } finally {
+      try {
+        const next = await refreshState();
+        showView(next.stagingReady ? "draft" : "published");
+      } catch (ex) {
+        setError((current) => current || ex.message);
+      }
+      setReload((count) => count + 1);
+      setAction("");
+    }
+  }
+
+  function search() {
+    return runAction("fetch", async () => {
+      await api("/window/period", { method: "PUT", body: JSON.stringify({ dateFrom, dateTo }) });
+      await api("/window/fetch", { method: "POST" });
+    });
+  }
+
+  function publish() {
+    return runAction("save", () => api("/window/save", { method: "POST" }));
+  }
+
+  const typing = !sameFilter(trimmed(filter), applied);
+  const filtered = FILTER_FIELDS.some((field) => applied[field.key]);
 
   return (
-    <div className="stack">
-      <section className="panel stack" aria-label="Fonte e filtros">
-        <SourcePicker providers={providers} source={source} setSource={setSource} selected={selected} />
+    <div className="market">
+      <div className="market-bar">
+        <PublishedSummary state={state} />
+        <div className="mode-switch role-switch" role="tablist" aria-label="Ver a página como">
+          <button type="button" role="tab" aria-selected={admin} onClick={() => chooseRole("admin")}>Admin</button>
+          <button type="button" role="tab" aria-selected={!admin} onClick={() => chooseRole("user")}>Usuário</button>
+        </div>
+      </div>
 
-        {windows.length ? (
-          <div className="windows" role="group" aria-label="Janelas de transferências">
-            {windows.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className="window"
-                aria-pressed={activeWindow === preset.id}
-                title={preset.note}
-                disabled={busy || !source || !canLatest}
-                onClick={() => applyWindow(preset)}
-              >
-                <strong>{preset.label}</strong>
-                <span>{formatBrDate(preset.dateFrom)} – {formatBrDate(preset.dateTo)}</span>
+      {admin ? (
+        <UpdatePanel
+          state={state}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          action={action}
+          onDates={(from, to) => {
+            setDateFrom(from);
+            setDateTo(to);
+          }}
+          onSearch={search}
+          onPublish={publish}
+        />
+      ) : null}
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <section className="market-results" aria-label="Movimentos">
+        <header className="market-results-head">
+          {admin && state?.stagingReady ? (
+            <div className="mode-switch market-source" role="tablist" aria-label="Qual resultado mostrar">
+              <button type="button" role="tab" aria-selected={source === "draft"} onClick={() => showView("draft")}>
+                Pesquisa nova <span className="mono">{COUNT.format(state.stagingCount)}</span>
               </button>
-            ))}
-          </div>
+              <button type="button" role="tab" aria-selected={source === "published"} onClick={() => showView("published")}>
+                Publicado <span className="mono">{COUNT.format(state.storedCount)}</span>
+              </button>
+            </div>
+          ) : (
+            <h2>{admin ? "Publicado para o usuário" : "Mercado publicado"}</h2>
+          )}
+          {result?.dateFrom ? (
+            <p className="mono market-period">{formatBrDate(result.dateFrom)} – {formatBrDate(result.dateTo)}</p>
+          ) : null}
+        </header>
+
+        <FilterBar
+          filter={filter}
+          applied={applied}
+          typing={typing}
+          idleNote="Filtre por time, liga ou jogador. O filtro aplica sozinho enquanto você digita."
+          onChange={(key, value) => setFilter((current) => ({ ...current, [key]: value }))}
+          onApply={applyNow}
+        />
+
+        {source === "draft" ? (
+          <Notice tone="warn">Esta é a pesquisa nova. O usuário ainda não vê estes movimentos: publique para trocar o que ele vê.</Notice>
         ) : null}
 
-        <form
-          className="filters"
-          onSubmit={(event) => {
-            event.preventDefault();
-            loadMarket();
-          }}
-        >
-          <label className="field">
-            <span>Time</span>
-            <input value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Barcelona" />
-          </label>
-          <label className="field">
-            <span>Liga</span>
-            <input value={league} onChange={(e) => setLeague(e.target.value)} placeholder="Premier League" />
-          </label>
-          <label className="field">
-            <span>Jogador</span>
-            <input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="Nome do jogador" />
-          </label>
-          <label className={typingNameFilter ? "field is-inactive" : "field"}>
-            <span>Desde</span>
-            <input
-              type="date"
-              value={dateFrom}
-              min={minDay}
-              max={maxDay}
-              onChange={(e) => { setActiveWindow(""); setDateFrom(e.target.value); }}
+        {listError ? <Notice tone="error">{listError}</Notice> : null}
+
+        {!result && (loading || !ready) ? (
+          <Skeleton variant="ledger" count={8} label="Abrindo o mercado" />
+        ) : result ? (
+          <BusyRegion busy={loading} label="Atualizando a lista">
+            <MarketList
+              result={result}
+              source={source}
+              admin={admin}
+              filtered={filtered}
+              onOpen={setMovement}
+              onClear={() => applyNow(EMPTY_FILTER)}
+              onPage={setPage}
             />
-          </label>
-          <label className={typingNameFilter ? "field is-inactive" : "field"}>
-            <span>Até</span>
-            <input
-              type="date"
-              value={dateTo}
-              min={minDay}
-              max={maxDay}
-              onChange={(e) => { setActiveWindow(""); setDateTo(e.target.value); }}
-            />
-          </label>
-          {typingNameFilter ? (
-            <p className="hint filters-hint">
-              Com time, liga ou jogador preenchidos, a busca cobre todos os movimentos salvos e ignora Desde/Até.
-            </p>
-          ) : null}
-          <div className="filters-actions">
-            <button type="submit" className="btn btn-primary" disabled={busy || !source}>
-              {busy && !stored ? "Carregando…" : "Filtrar"}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy || !source || !canLatest}
-              onClick={() => loadMarket({ refresh: true })}
-            >
-              {busy ? "Atualizando…" : "Atualizar da fonte"}
-            </button>
-          </div>
-        </form>
+          </BusyRegion>
+        ) : null}
       </section>
-
-      {selected && !selected.supportsLatestTransfers ? <Notice tone="warn">{NO_GLOBAL_FEED}</Notice> : null}
-      {selected && !selected.supportsLeagueFilter && league.trim() ? (
-        <Notice tone="warn">
-          Esta fonte pode não trazer o nome da competição em todas as linhas. O filtro de liga só encontra as que tiverem.
-        </Notice>
-      ) : null}
-      {selected && !selected.supportsTransferWindow ? (
-        <Notice tone="warn">Esta fonte não aceita intervalo na API. Desde/Até só recortam o que já veio no feed.</Notice>
-      ) : null}
-      {quotaWarning ? <Notice tone="warn">{quotaWarning}</Notice> : null}
-      {providerError || error ? <Notice tone="error">{providerError || error}</Notice> : null}
-      {stored && fetchedAt ? (
-        <Notice>
-          Última atualização salva em {formatBrDate(String(fetchedAt).slice(0, 10))}. Filtrar não consulta a fonte de novo.
-        </Notice>
-      ) : null}
-
-      {busy && feed.length === 0 ? (
-        <Skeleton variant="ledger" count={8} label={busyLabel} />
-      ) : !searched ? (
-        <p className="empty">{NOTHING_STORED}</p>
-      ) : feed.length === 0 ? (
-        <p className="empty">
-          {!stored && source === "bzzoiro"
-            ? NOTHING_STORED
-            : hasNameFilters
-            ? "Nenhum movimento salvo com esse time, liga ou jogador. Confira a grafia ou atualize da fonte com uma janela maior."
-            : "O feed veio vazio neste intervalo."}
-        </p>
-      ) : (
-        <BusyRegion busy={busy} label={busyLabel}>
-          <div className="ledger-meta">
-            <span><strong>{shownTotal}</strong> {hasNameFilters ? "encontrados em todo o snapshot" : "no snapshot"}</span>
-            <span>{formatBrDate(appliedFilters.dateFrom)} – {formatBrDate(appliedFilters.dateTo)}</span>
-            <span>{pageSize} por página</span>
-          </div>
-          <div className="ledger">
-            <div className="ledger-head" aria-hidden="true">
-              <span>Data</span>
-              <span>Jogador</span>
-              <span>De</span>
-              <span>Para</span>
-              <span>Tipo</span>
-            </div>
-            <ol>
-              {feed.map((item) => (
-                <li key={`${item.playerId}-${item.date}-${item.fromId}-${item.toId}`}>
-                  <button type="button" className="move-row" onClick={() => setMovement(item)}>
-                    <time dateTime={item.date ?? undefined}>{formatBrDate(item.date)}</time>
-                    <strong>{item.player}</strong>
-                    <span className="club from">{clubName(item.from)}</span>
-                    <span className="club to">{clubName(item.to)}</span>
-                    <span className="league">{item.type ?? item.league ?? "transfer"}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <nav className="pager" aria-label="Paginação">
-            <button
-              type="button"
-              className="btn"
-              disabled={safePage <= 1 || busy}
-              onClick={() => loadMarket({ page: safePage - 1 })}
-            >
-              ← Anterior
-            </button>
-            <p>Página <strong>{safePage}</strong> de {pageCount}</p>
-            <button
-              type="button"
-              className="btn"
-              disabled={safePage >= pageCount || busy}
-              onClick={() => loadMarket({ page: safePage + 1 })}
-            >
-              Próxima →
-            </button>
-          </nav>
-        </BusyRegion>
-      )}
 
       <MovementDialog movement={movement} onClose={() => setMovement(null)} />
     </div>
   );
+}
+
+function PublishedSummary({ state }) {
+  if (!state) return <p className="market-summary hint">Carregando o mercado…</p>;
+  if (!state.published) {
+    return (
+      <p className="market-summary">
+        <span className="chip chip-muted">Nada publicado</span>
+      </p>
+    );
+  }
+  return (
+    <p className="market-summary">
+      <span className="chip chip-ok">Publicado</span>
+      <strong>{COUNT.format(state.storedCount)}</strong> {state.storedCount === 1 ? "movimento" : "movimentos"}
+      <span className="mono">{formatBrDate(state.publishedFrom)} – {formatBrDate(state.publishedTo)}</span>
+    </p>
+  );
+}
+
+function UpdatePanel({ state, dateFrom, dateTo, action, onDates, onSearch, onPublish }) {
+  const busy = Boolean(action);
+  const dateError = periodError(dateFrom, dateTo);
+  const draft = Boolean(state?.stagingReady);
+  const resume = state?.resumePages > 0;
+  const paused = Boolean(state?.pauseReason) || resume;
+  const changed = Boolean(state?.periodFrom) && (dateFrom !== state.periodFrom || dateTo !== state.periodTo);
+  const today = isoToday();
+  const upToDate = Boolean(state?.published) && state.publishedFrom === state.periodFrom && state.publishedTo === state.periodTo;
+
+  const searchStep = changed ? "current" : draft || (upToDate && !paused) ? "done" : paused ? "warn" : "current";
+  const publishStep = draft ? "current" : state?.published ? "done" : "idle";
+
+  return (
+    <section className="market-update" aria-label="Atualizar o mercado">
+      <header className="market-update-head">
+        <h2>Atualizar o mercado</h2>
+        <p className="hint">Pesquise um período na Bzzoiro, confira a lista e publique. O usuário só vê o que foi publicado.</p>
+      </header>
+
+      <ol className="market-steps">
+        <Step number={1} status={dateError ? "current" : "done"} title="Período">
+          <div className="market-dates">
+            <label className="field">
+              <span>Desde</span>
+              <input type="date" value={dateFrom} max={dateTo || today} onChange={(event) => onDates(event.target.value, dateTo)} />
+            </label>
+            <label className="field">
+              <span>Até</span>
+              <input type="date" value={dateTo} min={dateFrom} max={today} onChange={(event) => onDates(dateFrom, event.target.value)} />
+            </label>
+          </div>
+          <div className="market-presets" role="group" aria-label="Atalhos de período">
+            {PRESETS.map((days) => (
+              <button
+                key={days}
+                type="button"
+                className="preset"
+                aria-pressed={dateTo === today && dateFrom === isoDaysAgo(days)}
+                onClick={() => onDates(isoDaysAgo(days), today)}
+              >
+                {days} dias
+              </button>
+            ))}
+          </div>
+          {dateError ? <p className="market-step-note is-bad">{dateError}</p> : null}
+        </Step>
+
+        <Step number={2} status={searchStep} title="Pesquisar na API">
+          <button type="button" className="btn btn-primary" disabled={busy || Boolean(dateError)} onClick={onSearch}>
+            {action === "fetch" ? "Pesquisando…" : resume && !changed ? "Continuar pesquisa" : "Pesquisar"}
+          </button>
+          <p className={searchStep === "warn" ? "market-step-note is-warn" : "market-step-note"}>
+            {searchNote({ state, draft, changed, resume, upToDate, dateFrom, dateTo })}
+          </p>
+        </Step>
+
+        <Step number={3} status={publishStep} title="Publicar">
+          <button type="button" className="btn btn-confirm" disabled={busy || !draft} onClick={onPublish}>
+            {action === "save" ? "Publicando…" : "Publicar para o usuário"}
+          </button>
+          <p className="market-step-note">
+            {draft
+              ? `Troca o que o usuário vê por ${COUNT.format(state.stagingCount)} movimento(s) de ${formatBrDate(state.periodFrom)} a ${formatBrDate(state.periodTo)}. A revisão e o XML passam a usar esta lista.`
+              : state?.published
+                ? "Publicado e em dia. Faça uma pesquisa nova para atualizar."
+                : "Disponível depois de uma pesquisa completa."}
+          </p>
+        </Step>
+      </ol>
+    </section>
+  );
+}
+
+function Step({ number, status, title, children }) {
+  return (
+    <li className={`market-step is-${status}`}>
+      <span className="market-step-num" aria-hidden="true">{status === "done" ? "✓" : number}</span>
+      <div className="market-step-body">
+        <h3>{title}</h3>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function searchNote({ state, draft, changed, resume, upToDate, dateFrom, dateTo }) {
+  if (changed && draft) return "As datas mudaram. Pesquisar de novo descarta a pesquisa atual.";
+  if (changed) return `Vai pesquisar de ${formatBrDate(dateFrom)} a ${formatBrDate(dateTo)}.`;
+  if (draft) return `${COUNT.format(state.stagingCount)} movimento(s) encontrados. Confira a lista abaixo antes de publicar.`;
+  if (resume || state?.pauseReason) {
+    const parts = [];
+    if (resume) parts.push(`${state.resumePages} página(s) já guardadas.`);
+    if (state.pauseReason) parts.push(state.pauseReason);
+    parts.push("Continue para completar a pesquisa.");
+    return parts.join(" ");
+  }
+  if (upToDate) return "Este período já está publicado. Pesquise de novo para trazer movimentos recentes.";
+  return "Busca os movimentos do período. Pode levar alguns segundos.";
+}
+
+function periodError(from, to) {
+  if (!from || !to) return "Preencha as duas datas.";
+  if (from > to) return "A data inicial está depois da final.";
+  if ((Date.parse(to) - Date.parse(from)) / DAY_MS > MAX_SPAN_DAYS) return `O período não pode passar de ${MAX_SPAN_DAYS} dias.`;
+  return "";
+}
+
+function MarketList({ result, source, admin, filtered, onOpen, onClear, onPage }) {
+  const items = result.items ?? [];
+  if (!items.length) {
+    return (
+      <div className="empty market-empty">
+        <p>{emptyText({ result, source, admin, filtered })}</p>
+        {filtered ? <button type="button" className="btn" onClick={onClear}>Limpar filtros</button> : null}
+      </div>
+    );
+  }
+
+  const first = (result.page - 1) * result.pageSize + 1;
+  const last = first + items.length - 1;
+  return (
+    <div className="moves">
+      <ol className="moves-list market-list">
+        {items.map((item) => {
+          const fee = knownFee(item);
+          return (
+            <li key={`${item.playerId}-${item.date}-${item.fromId}-${item.toId}`}>
+              <button type="button" className="move market-move" onClick={() => onOpen(item)}>
+                <time className="move-date mono" dateTime={item.date ?? undefined}>{formatBrDate(item.date)}</time>
+                <span className="move-who">
+                  <strong>{item.player || "Sem nome"}</strong>
+                  <span className="move-meta">{[item.league, item.type].filter(Boolean).join(" · ") || "sem liga"}</span>
+                </span>
+                <span className="move-path">
+                  <span className="club-tag">{item.from || "sem clube"}</span>
+                  <span className="move-arrow" aria-hidden="true">→</span>
+                  <span className="club-tag is-to">{item.to || "sem clube"}</span>
+                </span>
+                <span className={fee ? "market-fee" : "market-fee is-unknown"}>{fee ?? "—"}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <nav className="pager" aria-label="Páginas">
+        <p className="mono">{COUNT.format(first)}–{COUNT.format(last)} de {COUNT.format(result.total)}</p>
+        {result.pageCount > 1 ? (
+          <div className="pager-buttons">
+            <button type="button" className="btn" disabled={result.page <= 1} onClick={() => onPage(result.page - 1)}>← Anterior</button>
+            <span className="hint">Página <strong>{result.page}</strong> de {result.pageCount}</span>
+            <button type="button" className="btn" disabled={result.page >= result.pageCount} onClick={() => onPage(result.page + 1)}>Próxima →</button>
+          </div>
+        ) : null}
+      </nav>
+    </div>
+  );
+}
+
+function emptyText({ result, source, admin, filtered }) {
+  if (filtered) return "Nenhum movimento com esse filtro.";
+  if (source === "draft") return "A pesquisa não encontrou movimentos neste período.";
+  if (!result.published) {
+    return admin
+      ? "Nada publicado ainda. Escolha um período, pesquise e publique."
+      : "O admin ainda não publicou o mercado.";
+  }
+  return "O resultado publicado não tem movimentos.";
 }

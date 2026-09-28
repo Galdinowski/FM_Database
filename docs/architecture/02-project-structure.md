@@ -25,6 +25,7 @@ FM_API
 │       ├── Transfermarkt
 │       ├── Mapping
 │       ├── FmXml
+│       ├── FmMemory
 │       └── Persistence
 │
 ├── Banco
@@ -106,13 +107,13 @@ Não existem no repositório (pesquisa por extensão/nome):
 - `.sql`, `.prisma`, migrations EF
 - `Dockerfile`, `docker-compose*`
 - `.github/`, pipelines
-- autenticação / Identity
+- autenticação de servidor (o login da SPA não verifica senha)
 - workers, jobs, filas, mensageria
-- testes de API ou frontend
+- testes de frontend (há `tests/FmMarketUpdater.Api.Tests/`)
 
 ## Cópia de dados no build
 
-`club.json` / `nation.json` / `competition.json` são `Content` com `CopyToOutputDirectory=PreserveNewest` em **Api**, **Core** e **Tests**. Em runtime o catálogo é localizado por `JsonNameMapCatalog.ResolveMappingDirectory()` (vários candidatos relativos a `AppContext.BaseDirectory`).
+`club.json` / `nation.json` / `competition.json` são `Content` com `CopyToOutputDirectory=PreserveNewest` em **Api**, **Core** e **Tests**. Em runtime o catálogo é localizado por `JsonNameMapCatalog.ResolveMappingDirectory()` (vários candidatos relativos a `AppContext.BaseDirectory`). `competition.json` não tem país nem tipo. Esses campos medem-se no `fm.exe` com `tools/FmPeopleCensus --competitions`.
 
 ## Hierarquia de cada componente
 

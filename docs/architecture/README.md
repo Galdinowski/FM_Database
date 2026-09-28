@@ -1,6 +1,6 @@
 # Base de conhecimento arquitetural — FM26 Market Updater
 
-Análise **as-built** do repositório `FM_API`, gerada em 2026-09-01.
+Análise **as-built** do repositório `FM_API`. Primeira leitura em 2026-09-01. O fluxo da SPA (janela publicada, revisões, editor ao vivo) foi alinhado ao código em 2026-09-28.
 
 Este diretório descreve a arquitetura **realmente implementada**. Não é um plano. O plano original está em [`../FM26-MARKET-UPDATER-ANALYSIS.md`](../FM26-MARKET-UPDATER-ANALYSIS.md) e **diverge** do código em vários pontos (ver [16-architecture-risks.md](16-architecture-risks.md)).
 

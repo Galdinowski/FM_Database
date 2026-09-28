@@ -40,7 +40,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 |---|---|
 | Tipo | Módulo de aplicação |
 | Tecnologia | C# interfaces + serviços |
-| Responsabilidade | Contratos, router de fontes, export de transfers, scoring, normalização, binder de identidade |
+| Responsabilidade | Contratos, janela publicada, arquivo de revisões, cruzamento com a cópia da database, router, export, scoring, binder |
 | Localização | `src/FmMarketUpdater.Core/Application/` |
 | Dependências | Domain |
 | Dependentes | Api, Infrastructure (implementa contratos; `JsonNameMapCatalog` usa `NameNormalizer`), Tests, composition root |
@@ -58,7 +58,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 | Dependências | Domain (`FmId`, `NamedFmEntity`); Application (`I*Catalog`, `NameNormalizer`) |
 | Dependentes | DI (três singletons); Api (`/health`, `/clubs`, `/nations`); `TransferExportService` (só clubes) |
 
-`ICompetitionCatalog` é construído e registado; **nenhum endpoint ou serviço o injeta**. CONFIRMADO.
+`ICompetitionCatalog` é construído e registado; nenhum endpoint ou serviço o injeta. CONFIRMADO. País, continente, tipo e gênero estão no vetor `COMP` do `fm.exe`, lido por `tools/FmPeopleCensus --competitions`.
 
 ---
 
@@ -142,7 +142,7 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 | Responsabilidade | XML `<record>` / `db_changes` com property de clube |
 | Localização | `Infrastructure/FmXml/EditorXmlExporter.cs` |
 | Dependências | Domain (`ClubChange`, `FmEditorConstants`, `FmId`); Application (`IEditorXmlExporter`) |
-| Dependentes | Api `POST /export/xml`; `TransferExportService` |
+| Dependentes | `ReviewArchive`, `DatabaseMapService`, `POST /export/xml`, `TransferExportService` |
 
 ---
 
@@ -152,10 +152,24 @@ Confiança: **CONFIRMADA** salvo onde marcado.
 |---|---|
 | Tipo | Adapter SQLite |
 | Tecnologia | EF Core |
-| Responsabilidade | Upsert/leitura de `PlayerIdentity` |
-| Localização | `Infrastructure/Persistence/SqliteStore.cs` |
-| Dependências | Application (`IPlayerIdentityStore`); Domain (`PlayerIdentity`) |
-| Dependentes | Api `/identities`; `TransferExportService`; `PlayerIdentitySchema` no startup |
+| Responsabilidade | Identidades (EF) e, em SQL cru, janela, revisões e cópias da database |
+| Localização | `Infrastructure/Persistence/` (`SqliteStore`, `SqlitePublishedWindowStore`, `SqliteReviewStore`, `SqliteSavedDatabaseStore`) |
+| Dependências | Application (`IPlayerIdentityStore`, `IPublishedWindowStore`, `IReviewStore`, `ISavedDatabaseStore`) |
+| Dependentes | `/window`, `/reviews`, `/databases`, `/identities`; schema no startup |
+
+---
+
+## Infrastructure.FmMemory
+
+| Campo | Valor |
+|---|---|
+| Tipo | Adapter Windows |
+| Tecnologia | `ReadProcessMemory` / `WriteProcessMemory` |
+| Responsabilidade | Censo só de leitura (`FmLiveDatabaseReader`, máscara `0x1410`) e ficha com escrita (`FmLiveEditor`) |
+| Localização | `Infrastructure/FmMemory/` |
+| Dependentes | `SavedDatabaseArchive`, `/editor` |
+
+A extração não pede escrita. O editor pede. Offsets medidos na build `6000.0.52.8888375`; outro SHA entra no varrimento largo e só passa com pontuação estrutural. Detalhe: [`../database-map.md`](../database-map.md).
 
 ---
 
@@ -180,12 +194,12 @@ A composition root **vive na library**, não na Api. Isso faz `Core` conhecer to
 |---|---|
 | Tipo | SPA |
 | Tecnologia | React 18, Vite 5 |
-| Responsabilidade | Dois tabs: carregar transfers + vincular UID; gerar/descarregar XML |
-| Localização | `frontend/` |
+| Responsabilidade | Login local, Mercado, Revisão, XML, Mapear database, Ver database, Editor ao vivo, Integrações |
+| Localização | `frontend/src/pages/` |
 | Dependências | API via `fetch` + proxy Vite |
 | Dependentes | Utilizador |
 
-Usa `GET /providers`, `POST /export/from-transfers` e `POST /identities`. As restantes rotas existem na API mas **não** na UI (exceto o seletor que lê `/providers`). CONFIRMADO.
+A SPA chama `/window`, `/reviews`, `/databases`, `/database/map`, `/editor`. Não chama `/sync/transfers`, `/matches` nem `/export/confirmed`. O perfil Admin/Usuário está em `frontend/src/lib/role.js` e não chega à API. CONFIRMADO.
 
 ---
 

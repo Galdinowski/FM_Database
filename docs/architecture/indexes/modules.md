@@ -14,9 +14,10 @@
 | ISports | Core | `Infrastructure/ISports/` | Cliente trial |
 | Transfermarkt | Core | `Infrastructure/Transfermarkt/` | Cliente wrapper |
 | FmXml | Core | `Infrastructure/FmXml/` | XML PGE |
-| Persistence | Core | `Infrastructure/Persistence/` | SQLite + schema |
+| Persistence | Core | `Infrastructure/Persistence/` | SQLite: identidades, janela, revisões, cópias |
+| FmMemory | Core | `Infrastructure/FmMemory/` | Leitura do censo e escrita do editor |
 | Paths | Core | `Infrastructure/Paths/` | Pasta editor data |
 | Composition | Core | `ServiceCollectionExtensions.cs` | DI |
-| UI | frontend | `frontend/src/` | Dois ecrãs + seletor de fonte |
+| UI | frontend | `frontend/src/pages/` | Mercado, revisão, XML, database, browse, editor |
 | Tests | Tests | `tests/FmMarketUpdater.Core.Tests/`, `tests/FmMarketUpdater.Api.Tests/` | unitários + SQLite + WebApplicationFactory |
 | Plano (não código) | docs | `docs/FM26-MARKET-UPDATER-ANALYSIS.md` | Intenção original |

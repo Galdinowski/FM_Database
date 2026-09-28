@@ -149,15 +149,13 @@ Não reescreve as regras: localiza-as. Regras do **plano** que não existem no c
 
 ---
 
-## R12 — UI: playerId tem prioridade sobre teamId; source no body
+## R12 — playerId tem prioridade sobre teamId na API de sync
 
 | Campo | Valor |
 |---|---|
-| Regra | Se `playerApiId` preenchido, body `{ source, playerId }`; senão `{ source, teamId }`. |
-| Localização | `frontend/src/App.jsx` |
-| Confiança | CONFIRMADA |
-
-Na API, `PlayerId` também ganha a `TeamId`. IDs aceitam JSON string ou number (`ReadId`). CONFIRMADO.
+| Regra | No pipeline antigo, `PlayerId` ganha a `TeamId`. A SPA não chama `/sync/transfers`. |
+| Localização | `MatchEndpoints` / `PlayerMatchService` |
+| Confiança | CONFIRMADA na API; a UI descrita na versão anterior deste item já não existe |
 
 ---
 
@@ -181,11 +179,52 @@ Na API, `PlayerId` também ganha a `TeamId`. IDs aceitam JSON string ou number (
 
 ---
 
+## R15 — Janela publicada
+
+| Campo | Valor |
+|---|---|
+| Regra | Período com `from <= to` e no máximo `TransferDateWindow.MaxSpanDays` (365). Mudar as datas apaga retoma e rascunho. `Fetch` pagina a Bzzoiro e grava `resume` se falhar. `Save` copia o rascunho para `published`. A Revisão só lê `published`. |
+| Localização | `PublishedWindowService`, `TransferPortrait.EnsurePeriod` |
+| Confiança | CONFIRMADA |
+
+---
+
+## R16 — O que a Revisão manda para o XML
+
+| Campo | Valor |
+|---|---|
+| Regra | Entra na faixa `xml` se houver nome de jogador, clube de origem que não seja vago, e destino que não seja vago ou que seja rescisão (`No team`, `Without Club`, `sem clube`, `livre`). O resto fica `incomplete` com `sem-jogador`, `sem-origem`, `sem-destino` ou `sem-clubes`. Não exige UID nem Confirmar. |
+| Localização | `ReviewArchive.GoesToXml` / `MissingReason` |
+| Efeitos | `POST /reviews/{id}/xml` lê só a faixa `xml`. `POST /database/map` com `reviewId` lê as duas faixas. |
+| Confiança | CONFIRMADA |
+
+---
+
+## R17 — Tectos de 5
+
+| Campo | Valor |
+|---|---|
+| Regra | No máximo 5 revisões e 5 cópias da database. A sexta gravação lança e pede para apagar uma. |
+| Localização | `ReviewArchive.MaxSaved`, `SavedDatabaseArchive.MaxSaved` |
+| Confiança | CONFIRMADA |
+
+---
+
+## R18 — Quem escreve no fm.exe
+
+| Campo | Valor |
+|---|---|
+| Regra | Extração e mapeamento abrem o processo só para leitura (`0x1410`). `PUT /editor/players/{uid}` escreve a ficha via `WriteProcessMemory`. Não grava `.dat`. |
+| Localização | `FmLiveDatabaseReader`, `FmLiveEditor` |
+| Confiança | CONFIRMADA |
+
+---
+
 ## Regras do plano **não** presentes no código
 
 | Plano | Código |
 |---|---|
-| Nada se aplica sem Confirmar na UI | Exporta se R4 verdadeiro; status fica `ReviewRequired` |
+| Nada se aplica sem Confirmar na UI | A SPA exporta pela R16 + cruzamento de nome. Confirmar continua na API (R4) e a UI não o usa |
 | Matching nascimento + nação + clube | `ScoreNames` morto; `BirthDate` parseado na API mas não usado no export |
 | Cache / TTL / lastSync por clube | SQLite `http_cache` + `sync_cursors`; iSports dump em memória |
 | Validar jogador no catálogo FM importado | Catálogo `fm_players` (JSON via API); import XML PGE ainda ausente |

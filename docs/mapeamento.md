@@ -1,18 +1,36 @@
 # Como mapear jogadores e times
 
-Guia de uso. Explica o que a aplicação faz quando liga uma pessoa da API a um jogador do Football Manager, e um nome de clube da API a um clube da database.
+Guia de uso. A UI publica uma janela da Bzzoiro, guarda uma revisão e só então liga o nome da API a um jogador e a um clube lidos do `fm.exe`.
 
-Há **dois caminhos**. Eles não partilham a mesma regra e o resultado de um não corrige o outro.
+Há **dois ecrãs** que geram o mesmo tipo de XML. Os dois usam `DatabaseMapJoiner`. Diferem na lista de transferências.
 
-| | **Revisão** | **Mapear database** |
+| | **Gerar XML** | **Mapear database** |
 |---|---|---|
-| Onde | Aba Revisão, depois Gerar XML | Aba Mapear database |
-| Jogador | Catálogo `fm_players`, vínculo já gravado, ou Unique ID escrito à mão | Nome normalizado **único** lido na memória do `fm.exe` |
-| Time | `club.json` (FMME), com correção pelo nome na aba | Nome completo ou nome curto **igual** ao da database aberta |
-| Confirmação | Obrigatória. Sem Confirmar, a linha não entra no XML | Não há. O que passou nas regras sai no XML |
-| Grava o quê | `player_matches`, `player_identities`, `fm_players` | Nada. A resposta é a tabela e o XML |
+| Onde | Aba Gerar XML | Aba Mapear database |
+| Lista | Faixa completa da revisão salva: nome de jogador e os dois clubes no texto da fonte | A revisão inteira, incluindo incompletos |
+| Jogador | Nome normalizado **único** na cópia (ou no jogo aberto) | O mesmo |
+| Time | Nome completo ou curto da cópia, não o `club.json` | O mesmo |
+| Confirmação | Não há botão Confirmar | Não há |
+| Grava o quê | Até 5 revisões (`saved_reviews`) | Até 5 cópias (`saved_databases` e filhos) |
 
-O desenho da leitura de memória (offsets, RTTI, SHA da build) está em [`database-map.md`](database-map.md). Este ficheiro é o procedimento.
+O desenho da leitura de memória está em [`database-map.md`](database-map.md).
+
+## Fluxo na UI
+
+1. Mercado, como admin: período de no máximo 365 dias, **Puxar** (`POST /window/fetch`, retoma se a Bzzoiro cortar) e **Publicar** (`POST /window/save`). O usuário só vê `GET /window`.
+2. Revisão: filtro de time, liga ou jogador sobre o publicado. A faixa do XML exige nome, origem e destino (ou rescisão). Incompletos ficam de fora dessa faixa, com motivo `sem-jogador`, `sem-origem`, `sem-destino` ou `sem-clubes`. **Salvar** recusa a sexta revisão.
+3. Mapear database: com o FM aberto e a database carregada, extrair. A cópia fica em `%LOCALAPPDATA%\FmMarketUpdater\app.db`. Com 5 cópias, a extração recusa. **Ver database** lista UID curto e longo sem abrir o jogo.
+4. Gerar XML: revisão salva + jogo aberto ou uma cópia. Sem cópia, o jogo tem de estar aberto. O ficheiro entra no Pre-Game Editor, vira FMF e um save novo.
+
+O login não verifica senha. Admin e usuário partilham as mesmas revisões e cópias nesta máquina. Usuário não publica.
+
+O número que se vê no jogo é o Unique ID **curto**. O XML usa o longo, `curto × 4_294_967_297` (`FmId.FromShort`). Origem e destino têm de ser clubes diferentes. Rescisão (`No team`, `Without Club`, `sem clube`, `livre`) grava `DBID` `-1`.
+
+O `club.json` continua na API para `/clubs` e para o pipeline antigo de matching. **Não** resolve o clube deste XML.
+
+## Pipeline antigo na API
+
+A SPA não chama `/sync/transfers`, `/matches/confirm` nem `/export/confirmed`. Esses endpoints ainda existem: catálogo `fm_players`, `player_identities` e Confirmar. O import Genie Scout / Blog abaixo alimenta esse pipeline, não a aba Revisão atual.
 
 ## O que “mapear” quer dizer
 
@@ -22,26 +40,18 @@ Uma transferência da fonte traz três textos: nome do jogador, clube de origem,
 - Unique ID longo do clube de origem (`odvl`);
 - Unique ID longo e curto do clube de destino (`new_value`).
 
-O número que se vê no jogo e que se escreve na aba Revisão é o Unique ID **curto**. A aplicação converte para o longo com `curto × 4_294_967_297` (`FmId.FromShort`). Não escreva o longo no campo da UI.
-
-Origem e destino têm de ser clubes diferentes. A mesma linha com os dois lados iguais não entra no XML.
-
 ## Preparar
 
 1. API em http://localhost:5107 e UI em http://localhost:5173 ([README](../README.md)).
-2. Pelo menos uma fonte com chave. A Bzzoiro é a que tem feed global.
-3. O rodapé da UI mostra **Jogadores FM** (linhas em `fm_players`) e **Clubes** (entradas de `club.json`, cerca de 90 mil). O segundo número sobe ao arrancar a API. O primeiro só sobe depois de importar ou vincular jogadores.
-4. O Pre-Game Editor tem de estar na database **2620**. Um Editor ainda em `2600` usa outros Unique IDs.
+2. Token da Bzzoiro. Sem ele o admin não publica.
+3. Football Manager 2026 no Windows para extrair a cópia ou usar o editor ao vivo.
+4. Pre-Game Editor na database **2620**. Um Editor em `2600` usa outros Unique IDs.
 
-O `club.json` já vem no projeto (`src/FmMarketUpdater.Core/Data/mapping/club.json`). Não é preciso importar os times para a aba Revisão funcionar. O catálogo de **jogadores** começa vazio.
+O rodapé mostra **Jogadores FM** (`fm_players`, pipeline antigo) e **Clubes** (`club.json`). O XML da UI não depende desses dois números: depende da cópia extraída.
 
 ---
 
-## Caminho 1 — Revisão
-
-Use este caminho quando quiser escolher o jogador, corrigir um time e só então gerar o XML.
-
-### 1. Encher o catálogo de jogadores
+### Encher o catálogo de jogadores (só esse pipeline)
 
 Sem linhas em `fm_players`, a sincronização não tem com quem comparar. A ficha aparece na mesma, com pontuação baixa, e o Unique ID fica por preencher. Há três formas de meter jogadores no catálogo. A mais forte ganha em reimportação: Genie Scout, depois Football Manager Blog, depois FMME, depois o que foi escrito à mão. O Unique ID de um registo já gravado não é substituído.
 
@@ -157,33 +167,28 @@ Na ficha, **Origem na database** e **Destino na database**:
 4. Clica num. Isso grava `POST /matches/clubs` com o `shortId` desse clube no lado que editaste. O outro lado não muda.
 5. Se alterares um movimento já confirmado, ele volta a revisão. Confirma outra vez.
 
-O filtro **Incompletos** mostra fichas a que falta o jogador ou um dos dois clubes. Completa essas antes de gerar o XML: a aba Gerar XML só lê movimentos confirmados, e Confirmar recusa a ficha incompleta.
-
-### 5. Gerar o XML deste caminho
-
-Aba **Gerar XML**. Só entram linhas confirmadas, com jogador e os dois clubes. Importa o XML no Pre-Game Editor, **File → Save Editor Data As…** (FMF), põe o FMF na pasta `editor data` e começa um **save novo**.
-
 ---
 
-## Caminho 2 — Mapear database
+## Mapear database
 
-Use este caminho para varrer o mercado recente contra a database que está aberta no jogo, sem preencher Unique IDs à mão. Não uses o resultado para “ensinar” a aba Revisão: esta leitura não grava identidades nem `fm_players`.
+Varre uma revisão salva contra uma database extraída do jogo. Não preenche Unique ID à mão e não grava `fm_players` nem `player_identities`.
 
-### 1. Abrir o jogo
+### 1. Primeira leitura com o jogo aberto
 
 1. Windows. O leitor procura um processo chamado `fm`.
-2. Football Manager 2026 aberto, com a database já carregada (ecrã em que o jogo já materializou pessoas e clubes). Não é preciso estar dentro de um save para esta aba. A aba Editor ao vivo é que pede um save.
-3. Deixa o jogo quieto durante a leitura. São dezenas de segundos, muitas vezes cerca de um minuto. A UI avisa isso.
+2. Football Manager 2026 aberto, com a database já carregada (ecrã em que o jogo já materializou pessoas e clubes). Não é preciso estar dentro de um save para esta aba.
+3. Em **Mapear database**, deixa **Jogo aberto (fm.exe)** e clica em **Mapear**. A primeira vez grava jogadores, clubes e UIDs. São dezenas de segundos, muitas vezes cerca de um minuto.
+4. A cópia fica em `%LOCALAPPDATA%\FmMarketUpdater\app.db`. Há lugar para 5. **Extrair do fm.exe** grava outra cópia sem cruzar a revisão. Com 5, a extração recusa até apagares uma.
 
-A leitura é só de leitura (`PROCESS_VM_READ`). Não grava no processo, nos `.dat`, nem no SQLite de matches.
+Esta aba só lê (`PROCESS_VM_READ`). Não grava no processo nem nos `.dat`. Quem escreve na memória é o **Editor ao vivo**, noutra aba, e o save continua a ser o do jogo.
 
-### 2. Deixar a aba trabalhar
+### 2. Clicar em Mapear
 
-Abre **Mapear database**. A UI escolhe a fonte de transferências recentes que esteja configurada e envia `POST /database/map` sozinha. **Mapear de novo** repete o pedido.
+Escolhe **Jogo aberto** ou uma database salva, e a revisão salva. Com uma cópia escolhida, **Mapear** não abre o `fm.exe`. **Mapear de novo** repete o pedido sobre a mesma origem.
 
-A janela de datas é a do snapshot já guardado dessa fonte. Na Bzzoiro, é a última atualização do mercado. Não é a página de 20 linhas da aba Mercado: o cruzamento usa o snapshot inteiro.
+A janela de datas é a da revisão. O cruzamento usa os jogadores e clubes gravados na extração, não a página de 20 linhas da aba Mercado.
 
-Se a fonte falhar, a leitura da memória mantém-se. A aba mostra o erro em `transferError` e o XML vem vazio. Vê as contagens de pessoas para saberes se o `fm.exe` foi lido.
+Se a revisão não existir, o pedido falha e a cópia da database mantém-se.
 
 ### 3. Como o jogador entra
 
@@ -193,25 +198,28 @@ Para cada transferência, da data mais recente para a mais antiga:
 
 | Situação | Estado na tabela | No XML |
 |---|---|---|
-| Nenhuma pessoa com esse nome normalizado | `sem jogador na database` | Não |
-| Duas ou mais pessoas com o mesmo nome normalizado | `nome ambíguo na database` | Não. Nenhum dos homónimos é escolhido |
-| Uma pessoa, mas uma transferência mais recente dela já foi exportada | `já coberto por transferência mais recente` | Não |
-| Uma pessoa, e origem ou destino não resolvem, ou são o mesmo clube | `clube FM não resolvido` | Não |
+| Nenhuma pessoa com esse nome, nem pelo nome comum, nem pelas palavras do nome | `sem jogador na database` | Não |
+| Várias pessoas no clube de origem com o mesmo primeiro e último nome | `nome ambíguo na database` | Não |
+| Uma pessoa, mas uma transferência mais recente dela já foi tratada | `já coberto por transferência mais recente` | Não |
+| Uma pessoa, e o destino é saída (`No team`, `Without Club`, `sem clube`, `livre`) | `exportado`, destino `sem clube` | Sim. `DBID` `-1` rescinde o contrato |
+| Uma pessoa, e a origem ou o destino não resolvem | `clube FM não resolvido` | Não |
+| Uma pessoa, e a origem e o destino são o mesmo clube (base para o principal) | `mesmo clube na database` | Não |
 | Uma pessoa e os dois clubes resolvidos e diferentes | `exportado` | Sim |
 
-Não há campo para escrever um Unique ID nesta aba. Homónimo ou nome que a API escreve de outra forma (`Mbappe` na database e `Kylian Mbappe` na API são chaves diferentes) fica de fora. Esses casos resolvem-se na Revisão, com o UID à mão, não aqui.
+O nome da API é comparado com o nome legal e com o nome comum (`+0x60`). `Iago Borduchi` encontra `Iago Amaral Borduchi` se for o único, ou o que já está no São Paulo se houver vários. `Marcão` encontra o apelido, mesmo que o nome legal seja outro. `Maik` não encontra `Maikon`. Homónimo que o clube não separa continua de fora. Não há campo para escrever um Unique ID. Homónimo que o clube não separa fica de fora. O pipeline antigo da API (`POST /matches/bind`) ainda aceita um UID escrito à mão; a SPA não o mostra.
 
 ### 4. Como o time entra
 
-O clube **não** vem do `club.json` e **não** vem do objeto do jogador. Vem do vetor de clubes da database aberta.
+O clube do XML **não** vem do `club.json`. Vem do vetor de clubes da database aberta. O clube gravado na pessoa só serve para escolher o jogador quando o nome sozinho não chega.
 
-Para cada clube masculino (UID > 0, não marcado como feminino) a aplicação indexa o nome completo e o nome curto, ambos normalizados. O nome da API tem de ser **igual** a um desses dois. Não há aproximação por palavras.
+Para cada clube masculino a aplicação indexa o nome completo e o nome curto. A igualdade normalizada continua a valer primeiro. Se falhar, tira base (`U20`, `Sub-20`) e designação (`FC`, `CF`, `SC`, `EC`) e compara outra vez. `Getafe` acerta `Getafe CF`. `São Paulo U20` acerta `São Paulo`. `FC København` também procura Copenhagen / Copenhaga. `Wolverhampton` também procura `Wolves`.
 
 - `São Paulo` acerta o masculino cujo nome curto normalizado é `sao paulo`. O feminino com o mesmo texto é ignorado.
 - Se dois masculinos partilham o nome, fica o de reputação estritamente maior, e só se essa reputação for maior que zero.
-- Empate de reputação, nome vazio, ou origem igual ao destino: `clube FM não resolvido`.
+- Empate de reputação ou nome vazio: `clube FM não resolvido`.
+- Origem e destino no mesmo UID: `mesmo clube na database`.
 
-Nesta aba não há caixa para corrigir o clube. O filtro **Clube a resolver** serve para ver quem ficou de fora. Para os meter no XML, usa a Revisão (caminho 1) e aponta o nome da database no campo do clube.
+Nesta aba não há caixa para corrigir o clube nem para escrever um UID. Homónimo e clube por resolver ficam de fora do XML.
 
 ### 5. Ler a tabela e descarregar
 
@@ -223,11 +231,16 @@ Uma build do `fm.exe` diferente da que foi medida não é recusada à partida. E
 
 ---
 
-## Qual caminho usar
+## Ligas e campeonatos
 
-- Queres corrigir um time ou um homónimo, e só exportar o que viste: **Revisão**.
-- Queres o grosso do mercado recente, com o jogo aberto, e aceitas perder ambíguos e nomes que não batem certo: **Mapear database**.
-- Os dois podem correr no mesmo dia. O XML de um não inclui as linhas do outro. Não há fusão automática.
+O nome da liga no feed (Premier League, Libertadores) não chega para achar o id do FM. O `competition.json` só tem nome e id, e o mesmo nome curto existe em mais de um país. A fonte com país, continente, tipo e gênero é o vetor de competições do `fm.exe` aberto. O layout, os ids medidos e a sonda `tools/FmPeopleCensus --competitions` estão em [`database-map.md`](database-map.md).
+
+## Qual ecrã usar
+
+- Queres o XML só dos movimentos que já trazem nome e os dois clubes no texto: **Gerar XML**.
+- Queres a tabela de quem ficou de fora (ambíguo, sem jogador, clube por resolver), sobre a revisão inteira: **Mapear database**.
+- Queres mudar CA, contrato ou clube dentro do save aberto: **Editor ao vivo**. Isso não gera XML.
+- Os dois XML não se fundem. Cada download é o cruzamento daquela chamada.
 
 ## Onde fica cada coisa
 
@@ -235,6 +248,8 @@ Uma build do `fm.exe` diferente da que foi medida não é recusada à partida. E
 |---|---|
 | Vínculo fonte + id externo → Unique ID | `%LOCALAPPDATA%\FmMarketUpdater\app.db`, tabela `player_identities` |
 | Jogadores importados ou vinculados | mesma base, `fm_players` |
-| Decisões da Revisão | mesma base, `player_matches` |
-| Nomes de clube da Revisão | `club.json` em memória, não a base |
-| Leitura do Mapear database | só a resposta HTTP; não é persistida |
+| Revisões da UI (até 5) | mesma base, `saved_reviews` e `saved_review_rows` |
+| Janela publicada | mesma base, `window_slots` e `window_rows` (`published`) |
+| Decisões do pipeline antigo | mesma base, `player_matches` (a SPA não grava) |
+| Nomes de clube do pipeline antigo | `club.json` em memória |
+| Leitura do Mapear database | `%LOCALAPPDATA%\FmMarketUpdater\app.db`, tabelas `saved_databases`, `saved_database_players`, `saved_database_clubs` (até 5). A aba **Ver database** lista jogadores e times com UID |

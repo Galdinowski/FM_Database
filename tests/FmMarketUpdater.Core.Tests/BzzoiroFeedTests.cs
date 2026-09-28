@@ -154,6 +154,30 @@ public class BzzoiroFeedTests
         handler.LastTransferQuery.Should().Contain($"date_to={today:yyyy-MM-dd}");
     }
 
+    [Fact]
+    public async Task GetLatestTransfers_FetchesLaterPagesTogether()
+    {
+        var handler = new PagedTransferHandler(total: 7, apiPageSize: 2) { Delay = TimeSpan.FromMilliseconds(40) };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://sports.bzzoiro.com/api/v2/") };
+        var provider = new BzzoiroProvider(
+            http,
+            Options.Create(new BzzoiroOptions
+            {
+                ApiToken = "x",
+                TransferPageSize = 2,
+                MaxTransferPages = 20,
+                TransferFetchConcurrency = 4
+            }),
+            NullLogger<BzzoiroProvider>.Instance);
+
+        var transfers = await provider.GetLatestTransfersAsync(CancellationToken.None);
+
+        transfers.Should().HaveCount(7);
+        transfers[6].PlayerName.Should().Be("P6");
+        handler.TransferRequests.Should().Be(4);
+        handler.MaxInFlight.Should().BeGreaterThan(1);
+    }
+
     private sealed class PagedTransferHandler : HttpMessageHandler
     {
         private readonly int _total;
@@ -165,32 +189,58 @@ public class BzzoiroFeedTests
             _apiPageSize = apiPageSize;
         }
 
-        public int TransferRequests { get; private set; }
+        private int _transferRequests;
+        private int _inFlight;
+        private int _maxInFlight;
+
+        public int TransferRequests => _transferRequests;
+        public int MaxInFlight => _maxInFlight;
         public string? LastTransferQuery { get; private set; }
         public int? Remaining { get; init; }
+        public TimeSpan Delay { get; init; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var path = request.RequestUri?.AbsolutePath ?? "";
-            if (path.Contains("/leagues", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains("/teams", StringComparison.OrdinalIgnoreCase))
-                return Json("{\"count\":0,\"next\":null,\"results\":[]}");
+            var now = Interlocked.Increment(ref _inFlight);
+            int seen;
+            do
+            {
+                seen = _maxInFlight;
+                if (now <= seen)
+                    break;
+            }
+            while (Interlocked.CompareExchange(ref _maxInFlight, now, seen) != seen);
 
-            TransferRequests++;
-            LastTransferQuery = request.RequestUri?.Query;
-            var offset = ReadInt(request.RequestUri, "offset");
-            var take = Math.Min(_apiPageSize, Math.Max(0, _total - offset));
-            var nextOffset = offset + take;
-            var next = nextOffset < _total
-                ? "\"https://sports.bzzoiro.com/api/v2/transfers/?offset=" + nextOffset + "\""
-                : "null";
-            var rows = Enumerable.Range(offset, take).Select(i =>
-                "{\"date\":\"2026-09-01\",\"type\":\"permanent\",\"player\":{\"id\":" + i +
-                ",\"name\":\"P" + i + "\"},\"from_team\":{\"id\":1,\"name\":\"A\"},\"to_team\":{\"id\":2,\"name\":\"B\"},\"league\":{\"id\":8,\"name\":\"MLS\"}}");
-            var response = Json("{\"count\":" + _total + ",\"next\":" + next + ",\"results\":[" + string.Join(",", rows) + "]}").Result;
-            if (Remaining is int left)
-                response.Headers.TryAddWithoutValidation("RateLimit", $"\"football\";r={left};t=1000");
-            return Task.FromResult(response);
+            try
+            {
+                if (Delay > TimeSpan.Zero)
+                    await Task.Delay(Delay, cancellationToken);
+
+                var path = request.RequestUri?.AbsolutePath ?? "";
+                if (path.Contains("/leagues", StringComparison.OrdinalIgnoreCase) ||
+                    path.Contains("/teams", StringComparison.OrdinalIgnoreCase))
+                    return await Json("{\"count\":0,\"next\":null,\"results\":[]}");
+
+                Interlocked.Increment(ref _transferRequests);
+                LastTransferQuery = request.RequestUri?.Query;
+                var offset = ReadInt(request.RequestUri, "offset");
+                var take = Math.Min(_apiPageSize, Math.Max(0, _total - offset));
+                var nextOffset = offset + take;
+                var next = nextOffset < _total
+                    ? "\"https://sports.bzzoiro.com/api/v2/transfers/?offset=" + nextOffset + "\""
+                    : "null";
+                var rows = Enumerable.Range(offset, take).Select(i =>
+                    "{\"date\":\"2026-09-01\",\"type\":\"permanent\",\"player\":{\"id\":" + i +
+                    ",\"name\":\"P" + i + "\"},\"from_team\":{\"id\":1,\"name\":\"A\"},\"to_team\":{\"id\":2,\"name\":\"B\"},\"league\":{\"id\":8,\"name\":\"MLS\"}}");
+                var response = await Json("{\"count\":" + _total + ",\"next\":" + next + ",\"results\":[" + string.Join(",", rows) + "]}");
+                if (Remaining is int left)
+                    response.Headers.TryAddWithoutValidation("RateLimit", $"\"football\";r={left};t=1000");
+                return response;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
         }
     }
 

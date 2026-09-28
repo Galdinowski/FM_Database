@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace FmMarketUpdater.Api.Contracts;
 
-public sealed record DatabaseMapRequest(string? Source);
+public sealed record DatabaseMapRequest(string? Source, long? ReviewId = null, long? DatabaseId = null);
 
 public sealed record ExportXmlChange(long FmPlayerId, long FromClubId, long ToClubId);
 

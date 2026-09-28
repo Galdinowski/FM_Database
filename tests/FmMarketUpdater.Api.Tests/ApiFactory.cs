@@ -1,10 +1,8 @@
 using FmMarketUpdater.Core.Application;
 using FmMarketUpdater.Core.Domain;
-using FmMarketUpdater.Core.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -40,15 +38,6 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         });
         builder.ConfigureTestServices(services =>
         {
-            foreach (var descriptor in services
-                .Where(d => d.ServiceType == typeof(AppDbContext) || d.ServiceType == typeof(DbContextOptions<AppDbContext>))
-                .ToList())
-            {
-                services.Remove(descriptor);
-            }
-
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite($"Data Source={DbPath}"));
-
             if (Provider is null)
                 return;
 

@@ -8,6 +8,8 @@ public static class EndpointRegistration
         app.MapCatalogEndpoints();
         app.MapProviderDataEndpoints();
         app.MapTransferEndpoints();
+        app.MapPublishedWindowEndpoints();
+        app.MapReviewEndpoints();
         app.MapIdentityEndpoints();
         app.MapMatchEndpoints();
         app.MapExportEndpoints();

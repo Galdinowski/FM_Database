@@ -345,12 +345,128 @@ public static class AppSchema
                 CREATE INDEX IF NOT EXISTS ix_player_matches_scope ON player_matches (ScopeKind, ScopeId);
                 """;
             command.ExecuteNonQuery();
+            EnsurePublishedWindow(command);
+            EnsureSavedDatabases(command);
         }
         finally
         {
             if (openedHere)
                 db.Database.CloseConnection();
         }
+    }
+
+    private static void EnsurePublishedWindow(IDbCommand command)
+    {
+        command.CommandText =
+            """
+            CREATE TABLE IF NOT EXISTS window_slots (
+                Kind TEXT NOT NULL PRIMARY KEY,
+                DateFrom TEXT,
+                DateTo TEXT,
+                MarkerAt TEXT,
+                NextOffset INTEGER NOT NULL DEFAULT 0,
+                PagesStored INTEGER NOT NULL DEFAULT 0,
+                PayloadComplete INTEGER NOT NULL DEFAULT 0,
+                PauseReason TEXT,
+                Xml TEXT,
+                ExportableCount INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS window_rows (
+                Kind TEXT NOT NULL,
+                RowId INTEGER NOT NULL,
+                TransferDate TEXT,
+                PlayerName TEXT NOT NULL,
+                PlayerNameNorm TEXT NOT NULL,
+                PlayerExternalId TEXT NOT NULL,
+                FromName TEXT,
+                FromNameNorm TEXT NOT NULL,
+                FromId TEXT,
+                ToName TEXT,
+                ToNameNorm TEXT NOT NULL,
+                ToId TEXT,
+                LeagueName TEXT,
+                LeagueNameNorm TEXT NOT NULL,
+                LeagueId TEXT,
+                Type TEXT,
+                FeeEur INTEGER,
+                FeeText TEXT,
+                Status TEXT,
+                InXml INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (Kind, RowId)
+            );
+            CREATE INDEX IF NOT EXISTS ix_window_rows_player ON window_rows (Kind, PlayerNameNorm);
+            CREATE TABLE IF NOT EXISTS saved_reviews (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Label TEXT NOT NULL,
+                DateFrom TEXT NOT NULL,
+                DateTo TEXT NOT NULL,
+                Team TEXT,
+                League TEXT,
+                Player TEXT,
+                XmlCount INTEGER NOT NULL,
+                IncompleteCount INTEGER NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS saved_review_rows (
+                ReviewId INTEGER NOT NULL,
+                RowId INTEGER NOT NULL,
+                Lane TEXT NOT NULL,
+                TransferDate TEXT,
+                PlayerName TEXT NOT NULL,
+                PlayerExternalId TEXT NOT NULL,
+                FromName TEXT,
+                FromId TEXT,
+                ToName TEXT,
+                ToId TEXT,
+                LeagueName TEXT,
+                LeagueId TEXT,
+                Type TEXT,
+                FeeEur INTEGER,
+                FeeText TEXT,
+                PRIMARY KEY (ReviewId, RowId)
+            );
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    private static void EnsureSavedDatabases(IDbCommand command)
+    {
+        command.CommandText =
+            """
+            CREATE TABLE IF NOT EXISTS saved_databases (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Label TEXT NOT NULL,
+                FileVersion TEXT NOT NULL,
+                ProductVersion TEXT NOT NULL,
+                Sha256 TEXT NOT NULL,
+                PersonCount INTEGER NOT NULL,
+                PlayerCount INTEGER NOT NULL,
+                ClubCount INTEGER NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS saved_database_players (
+                DatabaseId INTEGER NOT NULL,
+                RowId INTEGER NOT NULL,
+                Uid INTEGER NOT NULL,
+                FirstName TEXT NOT NULL,
+                LastName TEXT NOT NULL,
+                Type TEXT NOT NULL,
+                CommonName TEXT NOT NULL,
+                ClubUid INTEGER NOT NULL,
+                PRIMARY KEY (DatabaseId, RowId)
+            );
+            CREATE TABLE IF NOT EXISTS saved_database_clubs (
+                DatabaseId INTEGER NOT NULL,
+                RowId INTEGER NOT NULL,
+                Uid INTEGER NOT NULL,
+                FullName TEXT NOT NULL,
+                ShortName TEXT NOT NULL,
+                Reputation INTEGER NOT NULL,
+                Women INTEGER NOT NULL,
+                PRIMARY KEY (DatabaseId, RowId)
+            );
+            """;
+        command.ExecuteNonQuery();
     }
 
     private static void EnsurePlayerCatalogColumns(IDbCommand command)
